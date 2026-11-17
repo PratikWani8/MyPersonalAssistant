@@ -406,6 +406,11 @@ STRINGS = {
         "memory_dialog_title": "User Memory & Preference Manager",
         "memory_enabled": "Enable Persistent Memory",
         "memory_clear_confirm": "Are you sure you want to delete all memory facts?",
+        # Extensions
+        "ext_btn": "⚡ Extensions",
+        "extensions_dialog_title": "Extensions Manager",
+        "extensions_header": "⚡ Local Extensions & Slash Commands",
+        "extensions_subhead": "Extend JUGNU with safe, offline productivity utilities and custom slash commands.",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, I got an empty response. Please try again.",
         "error_invalid_response": "Ollama returned an invalid response. Please try again.",
@@ -813,6 +818,11 @@ STRINGS = {
         "memory_dialog_title": "User Memory aur Pasand Manager",
         "memory_enabled": "Persistent Memory Chalu Rakhein",
         "memory_clear_confirm": "Kya aap sach me saari yaadein mitana chahte hain?",
+        # Extensions
+        "ext_btn": "⚡ Extensions",
+        "extensions_dialog_title": "Extensions Manager",
+        "extensions_header": "⚡ Local Extensions aur Slash Commands",
+        "extensions_subhead": "JUGNU ko safe aur offline productivity utilities se extend karein.",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, mujhe empty response mila. Ek baar phir try karo.",
         "error_invalid_response": "Ollama se sahi jawab nahi mila. Ek baar phir try karo.",

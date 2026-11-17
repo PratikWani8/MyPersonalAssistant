@@ -22,6 +22,8 @@ diagnostics_benchmarks.json
 backups/
 jugnu_memory.json
 jugnu_tasks.json
+jugnu_*.json
+jugnu_*.json.tmp
 
 # Environment variables / secrets
 .env
