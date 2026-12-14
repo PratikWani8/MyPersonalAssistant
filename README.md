@@ -87,6 +87,9 @@ JUGNU has a PySide6/Qt desktop interface and an optional terminal interface that
 | `diagnostics_dialog.py` | Desktop Diagnostics & Benchmark Profiler HUD (`Ctrl+Shift+D`) |
 | `web_reader.py` | Local HTML & URL documentation reader, boilerplate stripper, Markdown converter, and `[Doc #N]` citation chunker |
 | `workspace_profiles.py` | Named workspace profile manager persisted in `workspaces.json` (`default_model`, `persona_id`, `temperature`, `num_ctx`, `pinned_notes`) |
+| `diff_viewer.py` | Side-by-side and unified diff computation (`difflib`), selective hunk accept/reject, and patched output builder |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`) |
 | `history_lock.py` | Stops two windows from using the same chat history |
 | `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`) |
 | `history_lock.py` | Stops two windows from using the same chat history |

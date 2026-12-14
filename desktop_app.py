@@ -2359,6 +2359,7 @@ class JugnuWindow(QMainWindow):
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
+                    self.diagnostics_btn, self.diff_btn]:
                     self.diagnostics_btn, self.diff_btn, self.macros_btn]:
                     self.diagnostics_btn]:
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn]:
