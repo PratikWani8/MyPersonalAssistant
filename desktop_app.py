@@ -6099,6 +6099,8 @@ class JugnuWindow(QMainWindow):
         if num_ctx:
             model_options["num_ctx"] = num_ctx
         chat_kwargs = {"timeout": 180, "keep_alive": "10m", "options": model_options}
+        if active_ws and active_ws.default_model:
+            chat_kwargs["model"] = active_ws.default_model
         macro_model = saved_chat.pop("model_override", None)
         model_name = macro_model or (active_ws.default_model if active_ws else "")
         if model_name:

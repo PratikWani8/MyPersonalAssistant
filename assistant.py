@@ -104,6 +104,7 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
+def ask_ai(user_message, doc_context=None, workspace=None):
 def ask_ai(user_message, doc_context=None):
     sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
     result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
@@ -117,6 +118,10 @@ def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
         sys_prompt = f"{sys_prompt}\n\n{doc_context}"
 
     messages = build_messages(sys_prompt, [{"role": "user", "content": user_message}])
+    if workspace is not None:
+        kwargs = {"options": {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}}
+        if workspace.default_model:
+            kwargs["model"] = workspace.default_model
     model_name = (model_override or "").strip() or (workspace.default_model if workspace is not None else "")
     if workspace is not None or model_name:
         kwargs = {}
@@ -242,6 +247,9 @@ def show_help():
     print("7. /snippets  - List saved/pinned code & answer snippets")
     print("8. /snippet save [text] - Bookmark snippet or last answer")
     print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
+    print("10. /workspace [name]   - List or switch workspace profile context")
+    print("11. help                - Show available commands")
+    print("12. bye                 - Exit the assistant")
     print("10. help      - Show available commands")
     print("11. bye       - Exit the assistant")
     print("10. /workspace [name]   - List or switch workspace profile context")
@@ -359,6 +367,7 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str):
 
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
                   snippet_manager: SnippetShelfManager = None,
+                  workspace_manager: WorkspaceManager = None):
                   workspace_manager: WorkspaceManager = None,
                   macro_manager: MacroManager = None):
     greet()
