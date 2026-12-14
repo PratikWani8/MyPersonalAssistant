@@ -293,6 +293,16 @@ STRINGS = {
         "diag_report_copied": "Diagnostic report copied to clipboard!",
         "diag_report_exported": "Diagnostic report saved to:\n{path}",
         "diag_bench_progress": "Benchmarking {idx}/{total}: {model}…",
+        # Web / HTML Documentation Reader
+        "doc_attach_btn": "📄 Attach Doc / URL",
+        "doc_dialog_title": "Attach HTML Document or URL",
+        "doc_prompt_label": "Enter local .html file path or HTTP/HTTPS URL:",
+        "doc_browse_btn": "Browse HTML…",
+        "doc_load_btn": "Attach & Parse",
+        "doc_clear_btn": "Clear Doc",
+        "doc_attached_status": "Attached: {title} ({count} citation chunks)",
+        "doc_cleared_status": "Documentation context cleared.",
+        "doc_error_title": "Document Load Error",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, I got an empty response. Please try again.",
         "error_invalid_response": "Ollama returned an invalid response. Please try again.",
@@ -587,6 +597,16 @@ STRINGS = {
         "diag_report_copied": "Diagnostic report clipboard par copy ho gayi!",
         "diag_report_exported": "Diagnostic report yahan save ho gayi:\n{path}",
         "diag_bench_progress": "Benchmark chal raha hai {idx}/{total}: {model}…",
+        # Web / HTML Documentation Reader
+        "doc_attach_btn": "📄 Doc / URL",
+        "doc_dialog_title": "HTML File ya URL Attach Karein",
+        "doc_prompt_label": "Local .html file path ya HTTP/HTTPS URL daalein:",
+        "doc_browse_btn": "HTML Chunein…",
+        "doc_load_btn": "Attach Karein",
+        "doc_clear_btn": "Clear Doc",
+        "doc_attached_status": "Attach hua: {title} ({count} citation chunks)",
+        "doc_cleared_status": "Documentation context hata diya gaya.",
+        "doc_error_title": "Document Load Error",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, mujhe empty response mila. Ek baar phir try karo.",
         "error_invalid_response": "Ollama se sahi jawab nahi mila. Ek baar phir try karo.",

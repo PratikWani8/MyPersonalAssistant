@@ -17,6 +17,7 @@ from core import (
 from prompt_library import PromptLibraryManager
 from pii_guard import GUARD_MODES, PIIGuard
 from snippet_shelf import SnippetShelfManager
+from web_reader import read_document
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -72,8 +73,9 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message):
-    result = chat(build_messages(SYSTEM_PROMPT, [{"role": "user", "content": user_message}]))
+def ask_ai(user_message, doc_context=None):
+    sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
+    result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
 
     if result.ok:
         return result.answer
@@ -108,8 +110,9 @@ def show_help():
     print("6. /privacy <off|warn|redact> - Configure Privacy & PII Guard")
     print("7. /snippets  - List saved/pinned code & answer snippets")
     print("8. /snippet save [text] - Bookmark snippet or last answer")
-    print("9. help       - Show available commands")
-    print("10. bye       - Exit the assistant")
+    print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
+    print("10. help      - Show available commands")
+    print("11. bye       - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -209,6 +212,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     guard = pii_guard or PIIGuard()
     shelf = snippet_manager or SnippetShelfManager()
     last_answer = ""
+    attached_doc = None
 
     while True:
         user_input = input("\nYou: ").strip()
@@ -266,6 +270,24 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
 
+        # Documentation / HTML Reader
+        elif command == "/read" or command.startswith("/read "):
+            target = user_input[5:].strip()
+            if not target:
+                print("\n[Doc Reader] Usage: /read <local_html_path_or_url> (or '/read clear')")
+            elif target.lower() == "clear":
+                attached_doc = None
+                print("\n[Doc Reader] Cleared attached document context.")
+            else:
+                try:
+                    attached_doc = read_document(target)
+                    print(f"\n[Doc Reader] Loaded '{attached_doc.title}' ({len(attached_doc.chunks)} citation chunks)")
+                    for ch in attached_doc.chunks[:3]:
+                        preview = ch.text.replace("\n", " ")[:90]
+                        print(f"  {ch.citation_id} ({ch.heading}): {preview}...")
+                except Exception as exc:
+                    print(f"\n[Doc Reader] Error: {exc}")
+
         # Time
         elif command in ["time", "what is the time", "what time is it"]:
             print("\nAssistant:", get_time())
@@ -285,7 +307,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             if protected is None:
                 continue
             print("\nAssistant: Thinking...")
-            answer = ask_ai(protected)
+            ctx = attached_doc.format_context(query=protected) if attached_doc else None
+            answer = ask_ai(protected, doc_context=ctx)
             last_answer = answer
             print("\nAssistant:", answer)
 

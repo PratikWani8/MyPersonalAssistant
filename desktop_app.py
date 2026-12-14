@@ -40,6 +40,7 @@ from snippet_shelf import SnippetShelfManager
 from snippet_dialog import SnippetShelfDialog
 from diagnostics import DiagnosticsManager
 from diagnostics_dialog import DiagnosticsDialog
+from web_reader import read_document
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -374,6 +375,8 @@ class JugnuApp:
         self.snippet_win = None
         self.diagnostics_manager = DiagnosticsManager()
         self.diagnostics_win = None
+        self.attached_doc = None
+        self.doc_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -756,6 +759,10 @@ class JugnuApp:
         self.mic_btn.bind("<ButtonPress-1>", self.on_mic_btn_press)
         self.mic_btn.bind("<ButtonRelease-1>", self.on_mic_btn_release)
 
+        self.attach_doc_btn = Button(self.input_row, command=self.open_attach_doc_dialog,
+                                     relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=12)
+        self.attach_doc_btn.pack(side="right", padx=(0, 8))
+
         self.privacy_btn = Button(self.input_row, command=self.toggle_privacy_mode,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=12)
         self.privacy_btn.pack(side="right", padx=(0, 8))
@@ -926,6 +933,10 @@ class JugnuApp:
         self.mic_btn.configure(bg=mic_bg, fg="white", activebackground=c["accent2"],
                                activeforeground="white", cursor="hand2")
         self.waveform_hud.set_theme(c)
+        doc_bg = c["panel"] if getattr(self, "attached_doc", None) else c["sidebar"]
+        doc_fg = c["accent"] if getattr(self, "attached_doc", None) else c["muted"]
+        self.attach_doc_btn.configure(bg=doc_bg, fg=doc_fg, activebackground=c["border"],
+                                      activeforeground=c["text"], cursor="hand2")
         priv_bg = c["sidebar"] if self.privacy_mode == "off" else c["panel"]
         priv_fg = c["muted"] if self.privacy_mode == "off" else c["accent"]
         self.privacy_btn.configure(bg=priv_bg, fg=priv_fg, activebackground=c["border"],
@@ -1365,6 +1376,7 @@ class JugnuApp:
         self.header_title.configure(text=self.t("header_title"))
         self.export_btn.configure(text=self.t("export_btn"))
         self.send_btn.configure(text=self.t("send_btn"))
+        self.attach_doc_btn.configure(text=self.attach_doc_button_text())
         self.privacy_btn.configure(text=self.privacy_button_text())
         self.mic_btn.configure(text=self.mic_button_text())
         self.waveform_hud.set_texts(
@@ -2877,6 +2889,113 @@ class JugnuApp:
         )
         return self.diagnostics_win
 
+    def attach_doc_button_text(self):
+        base = self.t("doc_attach_btn")
+        doc = getattr(self, "attached_doc", None)
+        if doc:
+            return f"{base} ({len(doc.chunks)})"
+        return base
+
+    def _refresh_attach_doc_button(self):
+        c = self.colors
+        doc = getattr(self, "attached_doc", None)
+        if hasattr(self, "attach_doc_btn"):
+            self.attach_doc_btn.configure(
+                text=self.attach_doc_button_text(),
+                bg=c["panel"] if doc else c["sidebar"],
+                fg=c["accent"] if doc else c["muted"],
+            )
+
+    def open_attach_doc_dialog(self):
+        """Open dialog to attach a local HTML file or documentation URL for citation grounding."""
+        if getattr(self, "doc_win", None) and self.doc_win.winfo_exists():
+            self.doc_win.lift()
+            self.doc_win.focus_force()
+            return self.doc_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("doc_dialog_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("520x210")
+        win.transient(self.root)
+        self.doc_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=16, pady=14)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(body, text=self.t("doc_prompt_label"), bg=c["bg"], fg=c["text"],
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+
+        row = tk.Frame(body, bg=c["bg"], pady=8)
+        row.pack(fill="x")
+        entry = tk.Entry(row, bg=c["entry"], fg=c["text"], insertbackground=c["text"],
+                         relief="flat", font=("Segoe UI", 10))
+        entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
+        if getattr(self, "attached_doc", None):
+            entry.insert(0, self.attached_doc.source)
+
+        def browse_file():
+            path = filedialog.askopenfilename(
+                parent=win,
+                filetypes=[("HTML Files", "*.html;*.htm"), ("All Files", "*.*")],
+            )
+            if path:
+                entry.delete(0, "end")
+                entry.insert(0, path)
+
+        Button(row, text=self.t("doc_browse_btn"), command=browse_file,
+               bg=c["sidebar"], fg=c["text"], relief="flat",
+               font=("Segoe UI", 9, "bold"), padx=10, pady=6).pack(side="right")
+
+        status_text = (
+            self.t("doc_attached_status", title=self.attached_doc.title, count=len(self.attached_doc.chunks))
+            if getattr(self, "attached_doc", None)
+            else self.t("doc_cleared_status")
+        )
+        status_lbl = tk.Label(body, text=status_text, bg=c["bg"], fg=c["muted"],
+                              font=("Segoe UI", 9), anchor="w")
+        status_lbl.pack(fill="x", pady=(0, 10))
+
+        btns = tk.Frame(body, bg=c["bg"])
+        btns.pack(fill="x")
+
+        def do_load():
+            target = entry.get().strip()
+            if not target:
+                return None
+            try:
+                doc = read_document(target)
+            except Exception as exc:
+                messagebox.showerror(self.t("doc_error_title"), str(exc), parent=win)
+                return None
+            self.attached_doc = doc
+            self._refresh_attach_doc_button()
+            self.set_status("doc_attached_status", title=doc.title, count=len(doc.chunks))
+            status_lbl.configure(text=self.t("doc_attached_status", title=doc.title, count=len(doc.chunks)))
+            if win.winfo_exists():
+                win.destroy()
+            return doc
+
+        def do_clear():
+            self.attached_doc = None
+            self._refresh_attach_doc_button()
+            self.set_status("doc_cleared_status")
+            entry.delete(0, "end")
+            status_lbl.configure(text=self.t("doc_cleared_status"))
+
+        Button(btns, text=self.t("doc_load_btn"), command=do_load,
+               bg=c["accent"], fg="white", relief="flat",
+               font=("Segoe UI", 10, "bold"), padx=14, pady=6).pack(side="left", padx=(0, 8))
+        Button(btns, text=self.t("doc_clear_btn"), command=do_clear,
+               bg=c["sidebar"], fg=c["text"], relief="flat",
+               font=("Segoe UI", 10), padx=12, pady=6).pack(side="left")
+
+        win.path_entry = entry
+        win.do_load = do_load
+        win.do_clear = do_clear
+        return win
+
     def clear_chat(self):
         chat = self.current_chat()
         if not chat or not chat.get("messages"):
@@ -3410,6 +3529,15 @@ class JugnuApp:
         persona_id = saved_chat.get("persona_id", self.current_persona_id)
         persona = self.persona_manager.get_persona(persona_id)
         sys_prompt = build_system_prompt(language, local_datetime_text(), persona_prompt=persona.system_prompt)
+        doc = getattr(self, "attached_doc", None)
+        if doc and doc.chunks:
+            last_user = next(
+                (m.get("content", "") for m in reversed(saved_chat.get("messages", [])) if m.get("role") == "user"),
+                "",
+            )
+            doc_ctx = doc.format_context(query=last_user)
+            if doc_ctx:
+                sys_prompt = f"{sys_prompt}\n\n{doc_ctx}"
         messages = build_messages(sys_prompt, saved_chat.get("messages", []))
         # The request itself is shared with the command-line version (core.py); the wording
         # of each failure below is this window's own, so it can be translated.
