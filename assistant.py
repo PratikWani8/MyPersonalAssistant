@@ -19,6 +19,7 @@ from pii_guard import GUARD_MODES, PIIGuard
 from snippet_shelf import SnippetShelfManager
 from web_reader import read_document
 from workspace_profiles import WorkspaceManager
+from macros import MacroManager
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -74,7 +75,7 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message, doc_context=None, workspace=None):
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
     sys_prompt = SYSTEM_PROMPT
     if workspace is not None:
         ws_notes = workspace.format_context_notes()
@@ -84,10 +85,13 @@ def ask_ai(user_message, doc_context=None, workspace=None):
         sys_prompt = f"{sys_prompt}\n\n{doc_context}"
 
     messages = build_messages(sys_prompt, [{"role": "user", "content": user_message}])
-    if workspace is not None:
-        kwargs = {"options": {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}}
-        if workspace.default_model:
-            kwargs["model"] = workspace.default_model
+    model_name = (model_override or "").strip() or (workspace.default_model if workspace is not None else "")
+    if workspace is not None or model_name:
+        kwargs = {}
+        if workspace is not None:
+            kwargs["options"] = {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}
+        if model_name:
+            kwargs["model"] = model_name
         result = chat(messages, **kwargs)
     else:
         result = chat(messages)
@@ -127,8 +131,10 @@ def show_help():
     print("8. /snippet save [text] - Bookmark snippet or last answer")
     print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
     print("10. /workspace [name]   - List or switch workspace profile context")
-    print("11. help                - Show available commands")
-    print("12. bye                 - Exit the assistant")
+    print("11. /macros             - List reusable quick-action macros")
+    print("12. /macro <name> [txt] - Run a quick-action macro")
+    print("13. help                - Show available commands")
+    print("14. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -223,12 +229,14 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str,
 
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
                   snippet_manager: SnippetShelfManager = None,
-                  workspace_manager: WorkspaceManager = None):
+                  workspace_manager: WorkspaceManager = None,
+                  macro_manager: MacroManager = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
     shelf = snippet_manager or SnippetShelfManager()
     ws_manager = workspace_manager or WorkspaceManager()
+    macros_mgr = macro_manager or MacroManager()
     last_answer = ""
     attached_doc = None
 
@@ -287,6 +295,47 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+
+        # Quick-Action Macros
+        elif command == "/macros":
+            print("\nQuick-Action Macros:")
+            for m in macros_mgr.list_macros():
+                sc = f" [{m.shortcut}]" if m.shortcut else ""
+                print(f"  - {m.name}{sc} (persona={m.persona_id}, model={m.model or 'default'})")
+
+        elif command == "/macro" or command.startswith("/macro "):
+            arg = user_input[6:].strip()
+            if not arg:
+                print("\n[Macros] Usage: /macro <name_or_shortcut> [input text]")
+                continue
+            matched = macros_mgr.get_macro(arg)
+            extra = ""
+            if matched is None:
+                # Try matching longest macro name/id/shortcut prefix followed by text
+                for cand in sorted(macros_mgr.list_macros(), key=lambda x: len(x.name), reverse=True):
+                    for key in (cand.name, cand.id, cand.shortcut):
+                        if key and arg.lower().startswith(key.lower() + " "):
+                            matched = cand
+                            extra = arg[len(key):].strip()
+                            break
+                    if matched is not None:
+                        break
+            if matched is None:
+                print(f"\n[Macros] Macro '{arg}' not found. Type '/macros' to list available macros.")
+            else:
+                rendered = matched.render(clipboard=extra, selection=extra)
+                protected = apply_cli_privacy_guard(guard, rendered)
+                if protected is None:
+                    continue
+                print(f"\n[Macros] Running '{matched.name}'...")
+                answer = ask_ai(
+                    protected,
+                    doc_context=attached_doc.format_context(query=protected) if attached_doc else None,
+                    workspace=ws_manager.get_active_profile(),
+                    model_override=matched.model or None,
+                )
+                last_answer = answer
+                print("\nAssistant:", answer)
 
         # Workspace Profiles
         elif command == "/workspace" or command.startswith("/workspace "):

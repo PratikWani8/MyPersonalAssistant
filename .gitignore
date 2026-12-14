@@ -20,6 +20,7 @@ workflows.json
 snippets.json
 diagnostics_benchmarks.json
 workspaces.json
+macros.json
 backups/
 
 # Environment variables / secrets
