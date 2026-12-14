@@ -19,6 +19,8 @@ prompts_library.json
 workflows.json
 snippets.json
 diagnostics_benchmarks.json
+workspaces.json
+macros.json
 backups/
 jugnu_memory.json
 jugnu_tasks.json

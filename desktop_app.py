@@ -46,6 +46,9 @@ from snippet_dialog import SnippetShelfDialog
 from diagnostics import DiagnosticsManager
 from diagnostics_dialog import DiagnosticsDialog
 from web_reader import read_document
+from workspace_profiles import WorkspaceManager
+from diff_viewer import build_diff_session
+from macros import MacroManager, shortcut_to_tk_sequence
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -518,6 +521,12 @@ class JugnuApp:
         self.diagnostics_win = None
         self.attached_doc = None
         self.doc_win = None
+        self.workspace_manager = WorkspaceManager()
+        self.workspace_win = None
+        self.diff_win = None
+        self.macro_manager = MacroManager()
+        self.macros_win = None
+        self._macro_bound_sequences = []
 
         self.build_ui()
         self.bind_hotkeys()
@@ -533,6 +542,7 @@ class JugnuApp:
             self.current_id = self.chats[-1]["id"]  # Reopen most recent saved conversation.
             self.current_persona_id = self.chats[-1].get("persona_id", "default")
         else:
+            self.current_persona_id = self.workspace_manager.get_active_profile().persona_id
             self.make_draft()
         self.apply_language()
         self.apply_theme()
@@ -543,6 +553,8 @@ class JugnuApp:
         self.snippets_btn.configure(text=self.t("snippets_btn"))
         self.arena_btn.configure(text=self.t("arena_btn"))
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
+        self.diff_btn.configure(text=self.t("diff_btn"))
+        self.macros_btn.configure(text=self.t("macros_btn"))
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -861,6 +873,12 @@ class JugnuApp:
         self.diagnostics_btn = Button(self.sidebar, command=self.open_diagnostics_dialog,
                                       relief="flat", pady=10)
         self.diagnostics_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.diff_btn = Button(self.sidebar, command=self.open_diff_viewer_dialog,
+                               relief="flat", pady=10)
+        self.diff_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.macros_btn = Button(self.sidebar, command=self.open_macros_dialog,
+                                 relief="flat", pady=10)
+        self.macros_btn.pack(fill="x", padx=12, pady=(0, 8))
         self.language_btn = Button(self.sidebar, command=self.toggle_language,
                                       relief="flat", pady=10)
         self.language_btn.pack(fill="x", padx=12, pady=(0, 8))
@@ -886,6 +904,9 @@ class JugnuApp:
         self.persona_header_btn = Button(self.header, command=self.show_persona_quick_menu,
                                          relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
         self.persona_header_btn.pack(side="right", padx=(0, 8), pady=14)
+        self.workspace_btn = Button(self.header, command=self.show_workspace_quick_menu,
+                                    relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
+        self.workspace_btn.pack(side="right", padx=(0, 8), pady=14)
         # Shown only while speech is playing (see poll_speech); packed after status, so it sits left of it.
         self.stop_btn = Button(self.header, text="⏹  Stop", command=self.stop_speaking,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
@@ -2331,11 +2352,14 @@ class JugnuWindow(QMainWindow):
                                   activeforeground="white", cursor="hand2")
         self.persona_header_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
                                           activeforeground=c["text"], cursor="hand2")
+        self.workspace_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
+                                     activeforeground=c["text"], cursor="hand2")
         self.history_list.configure(bg=c["sidebar"], fg=c["text"],
                                     selectbackground=c["accent"], selectforeground="white")
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
+                    self.diagnostics_btn, self.diff_btn, self.macros_btn]:
                     self.diagnostics_btn]:
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn]:
                     self.workflow_btn, self.vault_btn, self.arena_btn]:
@@ -2871,6 +2895,27 @@ class JugnuWindow(QMainWindow):
         self.root.bind("<Control-Shift-S>", lambda _e: self.open_snippet_shelf())
         self.root.bind("<Control-Shift-d>", lambda _e: self.open_diagnostics_dialog())
         self.root.bind("<Control-Shift-D>", lambda _e: self.open_diagnostics_dialog())
+        self.bind_macro_hotkeys()
+
+    def bind_macro_hotkeys(self):
+        for seq in getattr(self, "_macro_bound_sequences", []):
+            try:
+                self.root.unbind(seq)
+            except tk.TclError:
+                pass
+        self._macro_bound_sequences = []
+        mgr = getattr(self, "macro_manager", None)
+        if not mgr:
+            return
+        for macro in mgr.list_macros():
+            seq = shortcut_to_tk_sequence(macro.shortcut)
+            if not seq:
+                continue
+            try:
+                self.root.bind(seq, lambda _e, mid=macro.id: self.run_macro(mid))
+                self._macro_bound_sequences.append(seq)
+            except tk.TclError:
+                pass
 
     def mic_button_text(self):
         if self.stt.is_listening:
@@ -3037,12 +3082,15 @@ class JugnuWindow(QMainWindow):
         self.snippets_btn.configure(text=self.t("snippets_btn"))
         self.arena_btn.configure(text=self.t("arena_btn"))
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
+        self.diff_btn.configure(text=self.t("diff_btn"))
+        self.macros_btn.configure(text=self.t("macros_btn"))
         self.update_voice_window()
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
         self.header_title.configure(text=self.t("header_title"))
         self.export_btn.configure(text=self.t("export_btn"))
         self.send_btn.configure(text=self.t("send_btn"))
+        self.workspace_btn.configure(text=self.workspace_button_text())
         self.attach_doc_btn.configure(text=self.attach_doc_button_text())
         self.privacy_btn.configure(text=self.privacy_button_text())
         self.mic_btn.configure(text=self.mic_button_text())
@@ -3566,6 +3614,209 @@ class JugnuWindow(QMainWindow):
             menu.tk_popup(x, y)
         finally:
             menu.grab_release()
+
+    def workspace_button_text(self):
+        return self.t("ws_header_btn", name=self.workspace_manager.get_active_profile().name)
+
+    def switch_workspace(self, name_or_id):
+        ws = self.workspace_manager.switch_profile(name_or_id)
+        self.current_persona_id = ws.persona_id
+        chat = self.current_chat()
+        if chat is not None:
+            chat["persona_id"] = ws.persona_id
+            if chat in self.chats:
+                self.save_history()
+        self.workspace_btn.configure(text=self.workspace_button_text())
+        self.update_persona_ui()
+        self.set_status("ws_switched_status", name=ws.name)
+        return ws
+
+    def show_workspace_quick_menu(self, _event=None):
+        c = self.colors
+        menu = tk.Menu(self.root, tearoff=0, bg=c["panel"], fg=c["text"],
+                       activebackground=c["accent"], activeforeground="white")
+        active = self.workspace_manager.get_active_profile()
+        for prof in self.workspace_manager.list_profiles():
+            prefix = "✓ " if prof.id == active.id else "   "
+            menu.add_command(
+                label=f"{prefix}{prof.name}",
+                command=lambda pid=prof.id: self.switch_workspace(pid),
+            )
+        menu.add_separator()
+        menu.add_command(label=self.t("ws_menu_manage"), command=self.open_workspace_dialog)
+        try:
+            x = self.workspace_btn.winfo_rootx()
+            y = self.workspace_btn.winfo_rooty() + self.workspace_btn.winfo_height() + 2
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def open_workspace_dialog(self):
+        if getattr(self, "workspace_win", None) and self.workspace_win.winfo_exists():
+            self.workspace_win.lift()
+            self.workspace_win.focus_force()
+            return self.workspace_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("ws_dialog_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("680x460")
+        win.transient(self.root)
+        self.workspace_win = win
+
+        outer = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        outer.pack(fill="both", expand=True)
+
+        left = tk.Frame(outer, bg=c["sidebar"], width=210)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        lb = tk.Listbox(left, bg=c["sidebar"], fg=c["text"], relief="flat",
+                        font=("Segoe UI", 10), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, padx=6, pady=6)
+
+        form = tk.Frame(outer, bg=c["bg"])
+        form.pack(side="left", fill="both", expand=True)
+
+        def make_entry(label_key):
+            tk.Label(form, text=self.t(label_key), bg=c["bg"], fg=c["muted"],
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            e = tk.Entry(form, bg=c["entry"], fg=c["text"], insertbackground=c["text"],
+                         relief="flat", font=("Segoe UI", 10))
+            e.pack(fill="x", pady=(2, 8), ipady=4)
+            return e
+
+        name_entry = make_entry("ws_name_label")
+        model_entry = make_entry("ws_model_label")
+        persona_entry = make_entry("ws_persona_label")
+
+        row_num = tk.Frame(form, bg=c["bg"])
+        row_num.pack(fill="x", pady=(0, 8))
+        left_n = tk.Frame(row_num, bg=c["bg"])
+        left_n.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        tk.Label(left_n, text=self.t("ws_temp_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        temp_entry = tk.Entry(left_n, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        temp_entry.pack(fill="x", ipady=4)
+
+        right_n = tk.Frame(row_num, bg=c["bg"])
+        right_n.pack(side="left", fill="x", expand=True)
+        tk.Label(right_n, text=self.t("ws_ctx_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        ctx_entry = tk.Entry(right_n, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        ctx_entry.pack(fill="x", ipady=4)
+
+        tk.Label(form, text=self.t("ws_notes_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        notes_text = tk.Text(form, height=4, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 9))
+        notes_text.pack(fill="x", pady=(2, 10))
+
+        selected_id = [self.workspace_manager.get_active_profile().id]
+
+        def refresh_list(select_id=None):
+            lb.delete(0, "end")
+            active_id = self.workspace_manager.get_active_profile().id
+            profs = self.workspace_manager.list_profiles()
+            target_idx = 0
+            for idx, prof in enumerate(profs):
+                mark = "✓ " if prof.id == active_id else "   "
+                lb.insert("end", f"{mark}{prof.name}")
+                if select_id and prof.id == select_id:
+                    target_idx = idx
+            if profs:
+                lb.selection_set(target_idx)
+                load_form(profs[target_idx])
+
+        def load_form(prof):
+            selected_id[0] = prof.id
+            for ent, val in ((name_entry, prof.name), (model_entry, prof.default_model),
+                             (persona_entry, prof.persona_id), (temp_entry, str(prof.temperature)),
+                             (ctx_entry, str(prof.num_ctx))):
+                ent.delete(0, "end")
+                ent.insert(0, val)
+            notes_text.delete("1.0", "end")
+            notes_text.insert("1.0", prof.pinned_notes)
+
+        def on_select(_evt=None):
+            sel = lb.curselection()
+            if sel:
+                profs = self.workspace_manager.list_profiles()
+                if sel[0] < len(profs):
+                    load_form(profs[sel[0]])
+
+        lb.bind("<<ListboxSelect>>", on_select)
+
+        def do_new():
+            selected_id[0] = None
+            name_entry.delete(0, "end")
+            model_entry.delete(0, "end")
+            persona_entry.delete(0, "end")
+            persona_entry.insert(0, "default")
+            temp_entry.delete(0, "end")
+            temp_entry.insert(0, "0.6")
+            ctx_entry.delete(0, "end")
+            ctx_entry.insert(0, "4096")
+            notes_text.delete("1.0", "end")
+            name_entry.focus_set()
+
+        def do_save():
+            try:
+                kwargs = {
+                    "name": name_entry.get().strip(),
+                    "default_model": model_entry.get().strip(),
+                    "persona_id": persona_entry.get().strip() or "default",
+                    "temperature": float(temp_entry.get().strip()),
+                    "num_ctx": int(ctx_entry.get().strip()),
+                    "pinned_notes": notes_text.get("1.0", "end-1c").strip(),
+                }
+                if selected_id[0]:
+                    prof = self.workspace_manager.update_profile(selected_id[0], **kwargs)
+                else:
+                    prof = self.workspace_manager.create_profile(**kwargs)
+                refresh_list(select_id=prof.id)
+                self.workspace_btn.configure(text=self.workspace_button_text())
+                return prof
+            except Exception as exc:
+                messagebox.showerror(self.t("ws_error_title"), str(exc), parent=win)
+                return None
+
+        def do_activate():
+            if not selected_id[0]:
+                prof = do_save()
+                if not prof:
+                    return None
+                target = prof.id
+            else:
+                target = selected_id[0]
+            ws = self.switch_workspace(target)
+            refresh_list(select_id=ws.id)
+            return ws
+
+        def do_delete():
+            if not selected_id[0]:
+                return
+            try:
+                self.workspace_manager.delete_profile(selected_id[0])
+                self.workspace_btn.configure(text=self.workspace_button_text())
+                refresh_list()
+            except Exception as exc:
+                messagebox.showerror(self.t("ws_error_title"), str(exc), parent=win)
+
+        btns = tk.Frame(form, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("ws_switch_btn"), command=do_activate, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_save_btn"), command=do_save, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_new_btn"), command=do_new, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_delete_btn"), command=do_delete, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left")
+
+        refresh_list(select_id=selected_id[0])
+        win.name_entry = name_entry
+        win.model_entry = model_entry
+        win.persona_entry = persona_entry
+        win.temp_entry = temp_entry
+        win.ctx_entry = ctx_entry
+        win.notes_text = notes_text
+        win.do_new = do_new
+        win.do_save = do_save
+        win.do_activate = do_activate
+        win.do_delete = do_delete
+        return win
 
     def open_persona_studio(self):
         if self.persona_win is not None and self.persona_win.winfo_exists():
@@ -4620,6 +4871,345 @@ class JugnuWindow(QMainWindow):
         )
         return self.diagnostics_win
 
+    def open_diff_viewer_dialog(self, original_text="", suggested_text=""):
+        """Open Side-by-Side & Unified Diff Reviewer dialog for AI-suggested edits."""
+        if getattr(self, "diff_win", None) and self.diff_win.winfo_exists():
+            win = self.diff_win
+            win.lift()
+            win.focus_force()
+            if original_text or suggested_text:
+                if original_text:
+                    win.orig_text.delete("1.0", "end")
+                    win.orig_text.insert("1.0", original_text)
+                if suggested_text:
+                    win.new_text.delete("1.0", "end")
+                    win.new_text.insert("1.0", suggested_text)
+                win.compute_diff()
+            return win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("diff_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("900x640")
+        win.transient(self.root)
+        self.diff_win = win
+
+        top = tk.Frame(win, bg=c["bg"], padx=14, pady=10)
+        top.pack(fill="x")
+
+        editors = tk.Frame(win, bg=c["bg"], padx=14)
+        editors.pack(fill="x")
+        left_col = tk.Frame(editors, bg=c["bg"])
+        left_col.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        right_col = tk.Frame(editors, bg=c["bg"])
+        right_col.pack(side="left", fill="both", expand=True)
+
+        tk.Label(left_col, text=self.t("diff_orig_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        orig_text = tk.Text(left_col, height=7, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        orig_text.pack(fill="x", pady=(2, 6))
+        orig_text.insert("1.0", original_text)
+
+        tk.Label(right_col, text=self.t("diff_new_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        new_text = tk.Text(right_col, height=7, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        new_text.pack(fill="x", pady=(2, 6))
+        new_text.insert("1.0", suggested_text)
+
+        ctrl = tk.Frame(win, bg=c["bg"], padx=14, pady=4)
+        ctrl.pack(fill="x")
+
+        view_mode = ["side"]
+        state = {"session": None}
+
+        hunks_bar = tk.Frame(win, bg=c["bg"], padx=14)
+        hunks_bar.pack(fill="x")
+
+        diff_out = tk.Text(win, height=13, bg=c["panel"], fg=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        diff_out.pack(fill="both", expand=True, padx=14, pady=(6, 10))
+        diff_out.configure(state="disabled")
+
+        def render_diff():
+            sess = state["session"]
+            diff_out.configure(state="normal")
+            diff_out.delete("1.0", "end")
+            if not sess or not sess.hunks:
+                diff_out.insert("1.0", self.t("diff_no_changes"))
+            elif view_mode[0] == "unified":
+                diff_out.insert("1.0", sess.unified_diff_text)
+            else:
+                diff_out.insert("1.0", sess.format_side_by_side())
+            diff_out.configure(state="disabled")
+
+        def rebuild_hunk_toggles():
+            for w in hunks_bar.winfo_children():
+                w.destroy()
+            sess = state["session"]
+            if not sess:
+                return
+            for hunk in sess.hunks:
+                var = tk.BooleanVar(value=hunk.accepted)
+                cb = tk.Checkbutton(
+                    hunks_bar,
+                    text=f"Hunk #{hunk.index}",
+                    variable=var,
+                    bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+                    activebackground=c["bg"], activeforeground=c["accent"],
+                    command=lambda idx=hunk.index, v=var: toggle_hunk(idx, v.get()),
+                )
+                cb.pack(side="left", padx=(0, 8))
+
+        def toggle_hunk(idx, accepted):
+            sess = state["session"]
+            if sess:
+                sess.accept_hunk(idx, bool(accepted))
+                render_diff()
+
+        def compute_diff():
+            sess = build_diff_session(orig_text.get("1.0", "end-1c"), new_text.get("1.0", "end-1c"))
+            state["session"] = sess
+            win.session = sess
+            rebuild_hunk_toggles()
+            render_diff()
+            return sess
+
+        def set_view_mode(mode):
+            view_mode[0] = "unified" if mode == "unified" else "side"
+            render_diff()
+
+        def accept_all():
+            if state["session"]:
+                state["session"].accept_all()
+                rebuild_hunk_toggles()
+                render_diff()
+
+        def reject_all():
+            if state["session"]:
+                state["session"].reject_all()
+                rebuild_hunk_toggles()
+                render_diff()
+
+        def copy_patched():
+            sess = state["session"] or compute_diff()
+            patched = sess.build_patched_text()
+            self.root.clipboard_clear()
+            self.root.clipboard_append(patched)
+            self.set_status("diff_copied_status")
+            return patched
+
+        Button(ctrl, text=self.t("diff_compare_btn"), command=compute_diff, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_view_side_btn"), command=lambda: set_view_mode("side"), bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_view_unified_btn"), command=lambda: set_view_mode("unified"), bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_accept_all_btn"), command=accept_all, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=8, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_reject_all_btn"), command=reject_all, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=8, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_copy_patched_btn"), command=copy_patched, bg=c["accent2"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=5).pack(side="right")
+
+        win.orig_text = orig_text
+        win.new_text = new_text
+        win.diff_text = diff_out
+        win.compute_diff = compute_diff
+        win.set_view_mode = set_view_mode
+        win.toggle_hunk = toggle_hunk
+        win.copy_patched = copy_patched
+        win.session = None
+        if original_text or suggested_text:
+            compute_diff()
+        return win
+
+    def run_macro(self, key, clipboard_override=None, selection_override=None, send=True):
+        macro = self.macro_manager.get_macro(key)
+        if macro is None:
+            raise ValueError(f"Macro '{key}' not found.")
+        if selection_override is not None:
+            selection = selection_override
+        else:
+            try:
+                selection = self.input_box.get("sel.first", "sel.last")
+            except tk.TclError:
+                selection = self.input_box.get("1.0", "end-1c").strip()
+        if clipboard_override is not None:
+            clipboard = clipboard_override
+        else:
+            try:
+                clipboard = self.root.clipboard_get()
+            except tk.TclError:
+                clipboard = ""
+        rendered = macro.render(clipboard=clipboard, selection=selection)
+        if macro.persona_id:
+            self.current_persona_id = macro.persona_id
+            chat = self.current_chat()
+            if chat is not None:
+                chat["persona_id"] = macro.persona_id
+            self.update_persona_ui()
+        if macro.model:
+            chat = self.current_chat()
+            if chat is not None:
+                chat["model_override"] = macro.model
+        self.input_box.delete("1.0", "end")
+        self.input_box.insert("1.0", rendered)
+        self.set_status("macro_ran_status", name=macro.name)
+        if send and rendered:
+            self.send_message()
+        return rendered
+
+    def open_macros_dialog(self):
+        if getattr(self, "macros_win", None) and self.macros_win.winfo_exists():
+            self.macros_win.lift()
+            self.macros_win.focus_force()
+            return self.macros_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("macros_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("720x500")
+        win.transient(self.root)
+        self.macros_win = win
+
+        outer = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        outer.pack(fill="both", expand=True)
+        left = tk.Frame(outer, bg=c["sidebar"], width=220)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        lb = tk.Listbox(left, bg=c["sidebar"], fg=c["text"], relief="flat",
+                        font=("Segoe UI", 10), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, padx=6, pady=6)
+
+        form = tk.Frame(outer, bg=c["bg"])
+        form.pack(side="left", fill="both", expand=True)
+
+        def make_entry(label_key):
+            tk.Label(form, text=self.t(label_key), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            e = tk.Entry(form, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+            e.pack(fill="x", pady=(2, 7), ipady=4)
+            return e
+
+        name_entry = make_entry("macro_name_label")
+        shortcut_entry = make_entry("macro_shortcut_label")
+        persona_entry = make_entry("macro_persona_label")
+        model_entry = make_entry("macro_model_label")
+
+        tk.Label(form, text=self.t("macro_prefix_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        prefix_text = tk.Text(form, height=5, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Consolas", 9))
+        prefix_text.pack(fill="x", pady=(2, 10))
+
+        selected_id = [None]
+
+        def load_form(macro):
+            selected_id[0] = macro.id
+            for ent, val in ((name_entry, macro.name), (shortcut_entry, macro.shortcut),
+                             (persona_entry, macro.persona_id), (model_entry, macro.model)):
+                ent.delete(0, "end")
+                ent.insert(0, val)
+            prefix_text.delete("1.0", "end")
+            prefix_text.insert("1.0", macro.prompt_prefix)
+
+        def refresh_list(select_id=None):
+            lb.delete(0, "end")
+            macros = self.macro_manager.list_macros()
+            target_idx = 0
+            for idx, m in enumerate(macros):
+                sc = f" [{m.shortcut}]" if m.shortcut else ""
+                lb.insert("end", f"{m.name}{sc}")
+                if select_id and m.id == select_id:
+                    target_idx = idx
+            if macros:
+                lb.selection_set(target_idx)
+                load_form(macros[target_idx])
+
+        def on_select(_evt=None):
+            sel = lb.curselection()
+            macros = self.macro_manager.list_macros()
+            if sel and sel[0] < len(macros):
+                load_form(macros[sel[0]])
+
+        lb.bind("<<ListboxSelect>>", on_select)
+
+        def do_new():
+            selected_id[0] = None
+            for ent in (name_entry, shortcut_entry, model_entry):
+                ent.delete(0, "end")
+            persona_entry.delete(0, "end")
+            persona_entry.insert(0, "default")
+            prefix_text.delete("1.0", "end")
+            name_entry.focus_set()
+
+        def do_save():
+            try:
+                kwargs = {
+                    "name": name_entry.get().strip(),
+                    "shortcut": shortcut_entry.get().strip(),
+                    "persona_id": persona_entry.get().strip() or "default",
+                    "model": model_entry.get().strip(),
+                    "prompt_prefix": prefix_text.get("1.0", "end-1c").strip(),
+                }
+                if selected_id[0]:
+                    m = self.macro_manager.update_macro(selected_id[0], **kwargs)
+                else:
+                    m = self.macro_manager.create_macro(**kwargs)
+                self.bind_macro_hotkeys()
+                refresh_list(select_id=m.id)
+                return m
+            except Exception as exc:
+                messagebox.showerror(self.t("macro_error_title"), str(exc), parent=win)
+                return None
+
+        def do_run(send=True):
+            target = selected_id[0]
+            if not target:
+                m = do_save()
+                if not m:
+                    return None
+                target = m.id
+            rendered = self.run_macro(target, send=send)
+            if win.winfo_exists():
+                win.destroy()
+            return rendered
+
+        def do_delete():
+            if not selected_id[0]:
+                return
+            try:
+                self.macro_manager.delete_macro(selected_id[0])
+                self.bind_macro_hotkeys()
+                refresh_list()
+            except Exception as exc:
+                messagebox.showerror(self.t("macro_error_title"), str(exc), parent=win)
+
+        def do_import():
+            path = filedialog.askopenfilename(parent=win, filetypes=[("JSON", "*.json")])
+            if path:
+                try:
+                    self.macro_manager.import_json(path)
+                    self.bind_macro_hotkeys()
+                    refresh_list()
+                except Exception as exc:
+                    messagebox.showerror(self.t("macro_error_title"), str(exc), parent=win)
+
+        def do_export():
+            path = filedialog.asksaveasfilename(parent=win, defaultextension=".json", filetypes=[("JSON", "*.json")])
+            if path:
+                self.macro_manager.export_json(path, include_builtin=True)
+
+        btns = tk.Frame(form, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("macro_run_btn"), command=do_run, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=6).pack(side="left", padx=(0, 4))
+        Button(btns, text=self.t("macro_save_btn"), command=do_save, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=6).pack(side="left", padx=(0, 4))
+        Button(btns, text=self.t("macro_new_btn"), command=do_new, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=8, pady=6).pack(side="left", padx=(0, 4))
+        Button(btns, text=self.t("macro_delete_btn"), command=do_delete, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=8, pady=6).pack(side="left", padx=(0, 4))
+        Button(btns, text=self.t("macro_import_btn"), command=do_import, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 8), padx=6, pady=6).pack(side="right", padx=(4, 0))
+        Button(btns, text=self.t("macro_export_btn"), command=do_export, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 8), padx=6, pady=6).pack(side="right")
+
+        refresh_list()
+        win.name_entry = name_entry
+        win.shortcut_entry = shortcut_entry
+        win.persona_entry = persona_entry
+        win.model_entry = model_entry
+        win.prefix_text = prefix_text
+        win.do_new = do_new
+        win.do_save = do_save
+        win.do_run = do_run
+        win.do_delete = do_delete
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -5116,6 +5706,14 @@ class JugnuWindow(QMainWindow):
             pin_btn.pack(side="right", padx=(4, 0))
             pin_btn.configure(command=lambda t=text, b=pin_btn: self.pin_message_snippet(t, b))
             bubble.pin_btn = pin_btn
+            diff_bubble_btn = Button(header, text=self.t("diff_bubble_btn"), font=("Segoe UI", 8, "bold"),
+                                     relief="flat", bd=0, highlightthickness=0,
+                                     bg=bubble["bg"], fg=c["muted"],
+                                     activebackground=c["border"], activeforeground=c["accent"],
+                                     cursor="hand2", padx=6, pady=1)
+            diff_bubble_btn.pack(side="right", padx=(4, 0))
+            diff_bubble_btn.configure(command=lambda t=text: self.open_diff_viewer_dialog(suggested_text=t))
+            bubble.diff_btn = diff_bubble_btn
 
         hover_bg = c["border"]
 
@@ -5468,6 +6066,12 @@ class JugnuWindow(QMainWindow):
         persona_id = saved_chat.get("persona_id", self.current_persona_id)
         persona = self.persona_manager.get_persona(persona_id)
         sys_prompt = build_system_prompt(language, local_datetime_text(), persona_prompt=persona.system_prompt)
+        ws = getattr(self, "workspace_manager", None)
+        active_ws = ws.get_active_profile() if ws else None
+        if active_ws:
+            ws_notes = active_ws.format_context_notes()
+            if ws_notes:
+                sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
         doc = getattr(self, "attached_doc", None)
         if doc and doc.chunks:
             last_user = next(
@@ -5488,11 +6092,18 @@ class JugnuWindow(QMainWindow):
         self.root.after(0, lambda: self.status.setText("• " + receipt.summary()))
         # The request itself is shared with the command-line version (core.py); the wording
         # of each failure below is this window's own, so it can be translated.
-        model_options = {"num_predict": 256, "temperature": persona.temperature}
-        if persona.num_ctx:
-            model_options["num_ctx"] = persona.num_ctx
-        result = ollama_chat(messages, timeout=180, keep_alive="10m",
-                             options=model_options)
+        use_ws_opts = bool(active_ws and persona_id == active_ws.persona_id)
+        temp = active_ws.temperature if use_ws_opts else persona.temperature
+        num_ctx = active_ws.num_ctx if use_ws_opts else (persona.num_ctx or (active_ws.num_ctx if active_ws else None))
+        model_options = {"num_predict": 256, "temperature": temp}
+        if num_ctx:
+            model_options["num_ctx"] = num_ctx
+        chat_kwargs = {"timeout": 180, "keep_alive": "10m", "options": model_options}
+        macro_model = saved_chat.pop("model_override", None)
+        model_name = macro_model or (active_ws.default_model if active_ws else "")
+        if model_name:
+            chat_kwargs["model"] = model_name
+        result = ollama_chat(messages, **chat_kwargs)
         is_error = True
         if result.ok and result.answer:
             answer, is_error = result.answer, False
