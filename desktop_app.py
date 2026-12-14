@@ -42,6 +42,7 @@ from diagnostics import DiagnosticsManager
 from diagnostics_dialog import DiagnosticsDialog
 from web_reader import read_document
 from workspace_profiles import WorkspaceManager
+from diff_viewer import build_diff_session
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -380,6 +381,7 @@ class JugnuApp:
         self.doc_win = None
         self.workspace_manager = WorkspaceManager()
         self.workspace_win = None
+        self.diff_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -400,6 +402,7 @@ class JugnuApp:
         self.snippets_btn.configure(text=self.t("snippets_btn"))
         self.arena_btn.configure(text=self.t("arena_btn"))
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
+        self.diff_btn.configure(text=self.t("diff_btn"))
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -696,6 +699,9 @@ class JugnuApp:
         self.diagnostics_btn = Button(self.sidebar, command=self.open_diagnostics_dialog,
                                       relief="flat", pady=10)
         self.diagnostics_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.diff_btn = Button(self.sidebar, command=self.open_diff_viewer_dialog,
+                               relief="flat", pady=10)
+        self.diff_btn.pack(fill="x", padx=12, pady=(0, 8))
         self.language_btn = Button(self.sidebar, command=self.toggle_language,
                                       relief="flat", pady=10)
         self.language_btn.pack(fill="x", padx=12, pady=(0, 8))
@@ -931,7 +937,7 @@ class JugnuApp:
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
-                    self.diagnostics_btn]:
+                    self.diagnostics_btn, self.diff_btn]:
             btn.configure(bg=c["accent"], fg="white", activebackground=c["accent2"],
                           activeforeground="white", cursor="hand2")
         self.voice_btn.configure(text=self.voice_button_text())
@@ -1380,6 +1386,7 @@ class JugnuApp:
         self.snippets_btn.configure(text=self.t("snippets_btn"))
         self.arena_btn.configure(text=self.t("arena_btn"))
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
+        self.diff_btn.configure(text=self.t("diff_btn"))
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
         self.header_title.configure(text=self.t("header_title"))
@@ -3102,6 +3109,150 @@ class JugnuApp:
         )
         return self.diagnostics_win
 
+    def open_diff_viewer_dialog(self, original_text="", suggested_text=""):
+        """Open Side-by-Side & Unified Diff Reviewer dialog for AI-suggested edits."""
+        if getattr(self, "diff_win", None) and self.diff_win.winfo_exists():
+            win = self.diff_win
+            win.lift()
+            win.focus_force()
+            if original_text or suggested_text:
+                if original_text:
+                    win.orig_text.delete("1.0", "end")
+                    win.orig_text.insert("1.0", original_text)
+                if suggested_text:
+                    win.new_text.delete("1.0", "end")
+                    win.new_text.insert("1.0", suggested_text)
+                win.compute_diff()
+            return win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("diff_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("900x640")
+        win.transient(self.root)
+        self.diff_win = win
+
+        top = tk.Frame(win, bg=c["bg"], padx=14, pady=10)
+        top.pack(fill="x")
+
+        editors = tk.Frame(win, bg=c["bg"], padx=14)
+        editors.pack(fill="x")
+        left_col = tk.Frame(editors, bg=c["bg"])
+        left_col.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        right_col = tk.Frame(editors, bg=c["bg"])
+        right_col.pack(side="left", fill="both", expand=True)
+
+        tk.Label(left_col, text=self.t("diff_orig_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        orig_text = tk.Text(left_col, height=7, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        orig_text.pack(fill="x", pady=(2, 6))
+        orig_text.insert("1.0", original_text)
+
+        tk.Label(right_col, text=self.t("diff_new_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        new_text = tk.Text(right_col, height=7, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        new_text.pack(fill="x", pady=(2, 6))
+        new_text.insert("1.0", suggested_text)
+
+        ctrl = tk.Frame(win, bg=c["bg"], padx=14, pady=4)
+        ctrl.pack(fill="x")
+
+        view_mode = ["side"]
+        state = {"session": None}
+
+        hunks_bar = tk.Frame(win, bg=c["bg"], padx=14)
+        hunks_bar.pack(fill="x")
+
+        diff_out = tk.Text(win, height=13, bg=c["panel"], fg=c["text"], relief="flat", font=("Consolas", 9), wrap="none")
+        diff_out.pack(fill="both", expand=True, padx=14, pady=(6, 10))
+        diff_out.configure(state="disabled")
+
+        def render_diff():
+            sess = state["session"]
+            diff_out.configure(state="normal")
+            diff_out.delete("1.0", "end")
+            if not sess or not sess.hunks:
+                diff_out.insert("1.0", self.t("diff_no_changes"))
+            elif view_mode[0] == "unified":
+                diff_out.insert("1.0", sess.unified_diff_text)
+            else:
+                diff_out.insert("1.0", sess.format_side_by_side())
+            diff_out.configure(state="disabled")
+
+        def rebuild_hunk_toggles():
+            for w in hunks_bar.winfo_children():
+                w.destroy()
+            sess = state["session"]
+            if not sess:
+                return
+            for hunk in sess.hunks:
+                var = tk.BooleanVar(value=hunk.accepted)
+                cb = tk.Checkbutton(
+                    hunks_bar,
+                    text=f"Hunk #{hunk.index}",
+                    variable=var,
+                    bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+                    activebackground=c["bg"], activeforeground=c["accent"],
+                    command=lambda idx=hunk.index, v=var: toggle_hunk(idx, v.get()),
+                )
+                cb.pack(side="left", padx=(0, 8))
+
+        def toggle_hunk(idx, accepted):
+            sess = state["session"]
+            if sess:
+                sess.accept_hunk(idx, bool(accepted))
+                render_diff()
+
+        def compute_diff():
+            sess = build_diff_session(orig_text.get("1.0", "end-1c"), new_text.get("1.0", "end-1c"))
+            state["session"] = sess
+            win.session = sess
+            rebuild_hunk_toggles()
+            render_diff()
+            return sess
+
+        def set_view_mode(mode):
+            view_mode[0] = "unified" if mode == "unified" else "side"
+            render_diff()
+
+        def accept_all():
+            if state["session"]:
+                state["session"].accept_all()
+                rebuild_hunk_toggles()
+                render_diff()
+
+        def reject_all():
+            if state["session"]:
+                state["session"].reject_all()
+                rebuild_hunk_toggles()
+                render_diff()
+
+        def copy_patched():
+            sess = state["session"] or compute_diff()
+            patched = sess.build_patched_text()
+            self.root.clipboard_clear()
+            self.root.clipboard_append(patched)
+            self.set_status("diff_copied_status")
+            return patched
+
+        Button(ctrl, text=self.t("diff_compare_btn"), command=compute_diff, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_view_side_btn"), command=lambda: set_view_mode("side"), bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_view_unified_btn"), command=lambda: set_view_mode("unified"), bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_accept_all_btn"), command=accept_all, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=8, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_reject_all_btn"), command=reject_all, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=8, pady=5).pack(side="left", padx=(0, 6))
+        Button(ctrl, text=self.t("diff_copy_patched_btn"), command=copy_patched, bg=c["accent2"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=5).pack(side="right")
+
+        win.orig_text = orig_text
+        win.new_text = new_text
+        win.diff_text = diff_out
+        win.compute_diff = compute_diff
+        win.set_view_mode = set_view_mode
+        win.toggle_hunk = toggle_hunk
+        win.copy_patched = copy_patched
+        win.session = None
+        if original_text or suggested_text:
+            compute_diff()
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -3446,6 +3597,14 @@ class JugnuApp:
             pin_btn.pack(side="right", padx=(4, 0))
             pin_btn.configure(command=lambda t=text, b=pin_btn: self.pin_message_snippet(t, b))
             bubble.pin_btn = pin_btn
+            diff_bubble_btn = Button(header, text=self.t("diff_bubble_btn"), font=("Segoe UI", 8, "bold"),
+                                     relief="flat", bd=0, highlightthickness=0,
+                                     bg=bubble["bg"], fg=c["muted"],
+                                     activebackground=c["border"], activeforeground=c["accent"],
+                                     cursor="hand2", padx=6, pady=1)
+            diff_bubble_btn.pack(side="right", padx=(4, 0))
+            diff_bubble_btn.configure(command=lambda t=text: self.open_diff_viewer_dialog(suggested_text=t))
+            bubble.diff_btn = diff_bubble_btn
 
         hover_bg = c["border"]
 
