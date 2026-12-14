@@ -104,6 +104,9 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
+def ask_ai(user_message, doc_context=None):
+    sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
+    result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
 def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
     sys_prompt = SYSTEM_PROMPT
     if workspace is not None:
@@ -239,6 +242,8 @@ def show_help():
     print("7. /snippets  - List saved/pinned code & answer snippets")
     print("8. /snippet save [text] - Bookmark snippet or last answer")
     print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
+    print("10. help      - Show available commands")
+    print("11. bye       - Exit the assistant")
     print("10. /workspace [name]   - List or switch workspace profile context")
     print("11. /macros             - List reusable quick-action macros")
     print("12. /macro <name> [txt] - Run a quick-action macro")
@@ -874,6 +879,7 @@ def run_assistant(model=None, persona_name="default", initial_files=None):
                 continue
             print("\nAssistant: Thinking...")
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
+            answer = ask_ai(protected, doc_context=ctx)
             active_ws = ws_manager.get_active_profile()
             answer = ask_ai(protected, doc_context=ctx, workspace=active_ws)
             last_answer = answer
