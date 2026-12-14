@@ -41,6 +41,7 @@ Contributors can earn points on the leaderboard based on merged PRs tagged with:
 - 📌 Smart Code & Answer Snippet Shelf: Pin code blocks or key assistant responses directly from bubbles, auto-detect language, organize with tags & pin-to-top, search/filter by keyword/language/tag, export to Markdown or TXT, and use `/snippets` & `/snippet save` in CLI (`snippet_shelf.py`, `snippet_dialog.py`). Keyboard shortcut: `Ctrl+Shift+S`
 - 🩺 Offline Model Health, Latency Benchmark & Resource Profiler HUD: Check Ollama daemon reachability, installed model quantization/context metadata, local runtime versions, and file write permissions with remediation tips, run non-destructive async micro-benchmarks (TTFT, Tokens/sec, Total Latency), inspect CPU/RAM/Disk resources, and export redacted Markdown diagnostic reports (`diagnostics.py`, `diagnostics_dialog.py`). Keyboard shortcut: `Ctrl+Shift+D`
 - 🌐 Local HTML & Documentation Reader with Citation Grounding: Parse local `.html` documentation pages or explicit URLs into clean Markdown with boilerplate removal, numbered citation chunks (`[Doc #1]`, `[Doc #2]`, ...), CLI `/read <path|url>` & `/read clear` commands, and desktop `Attach Doc / URL` dialog (`web_reader.py`)
+- 🗂️ Workspace Profiles & Project-Scoped Context Switching: Manage named profiles (`workspaces.json`) storing default model, persona, temperature, `num_ctx`, and pinned notes, with header workspace switcher/editor in `desktop_app.py` and `/workspace <name>` in `assistant.py` (`workspace_profiles.py`)
 - 📝 Persistent chat history
 - ➕ New Chat & Clear Current Chat options
 - 🌓 Dark and Light Mode support
@@ -83,8 +84,9 @@ JUGNU has two front ends, a desktop window and a terminal version, that share on
 | `diagnostics.py` | Offline Ollama health check, hardware resource snapshot, async latency micro-benchmark & redacted report builder |
 | `diagnostics_dialog.py` | Desktop Diagnostics & Benchmark Profiler HUD (`Ctrl+Shift+D`) |
 | `web_reader.py` | Local HTML & URL documentation reader, boilerplate stripper, Markdown converter, and `[Doc #N]` citation chunker |
+| `workspace_profiles.py` | Named workspace profile manager persisted in `workspaces.json` (`default_model`, `persona_id`, `temperature`, `num_ctx`, `pinned_notes`) |
 | `history_lock.py` | Stops two windows from using the same chat history |
-| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`) |
 
 If something must behave the same in the window and in the terminal, it belongs in `core.py`. Wording and layout stay in the file that shows them.
 

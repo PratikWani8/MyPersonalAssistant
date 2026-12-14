@@ -18,6 +18,7 @@ from prompt_library import PromptLibraryManager
 from pii_guard import GUARD_MODES, PIIGuard
 from snippet_shelf import SnippetShelfManager
 from web_reader import read_document
+from workspace_profiles import WorkspaceManager
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -73,9 +74,23 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message, doc_context=None):
-    sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
-    result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
+def ask_ai(user_message, doc_context=None, workspace=None):
+    sys_prompt = SYSTEM_PROMPT
+    if workspace is not None:
+        ws_notes = workspace.format_context_notes()
+        if ws_notes:
+            sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
+    if doc_context:
+        sys_prompt = f"{sys_prompt}\n\n{doc_context}"
+
+    messages = build_messages(sys_prompt, [{"role": "user", "content": user_message}])
+    if workspace is not None:
+        kwargs = {"options": {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}}
+        if workspace.default_model:
+            kwargs["model"] = workspace.default_model
+        result = chat(messages, **kwargs)
+    else:
+        result = chat(messages)
 
     if result.ok:
         return result.answer
@@ -111,8 +126,9 @@ def show_help():
     print("7. /snippets  - List saved/pinned code & answer snippets")
     print("8. /snippet save [text] - Bookmark snippet or last answer")
     print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
-    print("10. help      - Show available commands")
-    print("11. bye       - Exit the assistant")
+    print("10. /workspace [name]   - List or switch workspace profile context")
+    print("11. help                - Show available commands")
+    print("12. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -206,11 +222,13 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str,
 # ---------------- MAIN ASSISTANT ----------------
 
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
-                  snippet_manager: SnippetShelfManager = None):
+                  snippet_manager: SnippetShelfManager = None,
+                  workspace_manager: WorkspaceManager = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
     shelf = snippet_manager or SnippetShelfManager()
+    ws_manager = workspace_manager or WorkspaceManager()
     last_answer = ""
     attached_doc = None
 
@@ -270,6 +288,23 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
 
+        # Workspace Profiles
+        elif command == "/workspace" or command.startswith("/workspace "):
+            target = user_input[10:].strip()
+            if not target:
+                active = ws_manager.get_active_profile()
+                print("\nWorkspace Profiles:")
+                for prof in ws_manager.list_profiles():
+                    mark = "*" if prof.id == active.id else " "
+                    mdl = prof.default_model or "default"
+                    print(f"  {mark} {prof.name} [model={mdl}, persona={prof.persona_id}, temp={prof.temperature}, ctx={prof.num_ctx}]")
+            else:
+                try:
+                    prof = ws_manager.switch_profile(target)
+                    print(f"\n[Workspace] Switched to '{prof.name}' (model={prof.default_model or 'default'}, persona={prof.persona_id}, temp={prof.temperature}, ctx={prof.num_ctx})")
+                except ValueError as exc:
+                    print(f"\n[Workspace] Error: {exc}")
+
         # Documentation / HTML Reader
         elif command == "/read" or command.startswith("/read "):
             target = user_input[5:].strip()
@@ -308,7 +343,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                 continue
             print("\nAssistant: Thinking...")
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
-            answer = ask_ai(protected, doc_context=ctx)
+            active_ws = ws_manager.get_active_profile()
+            answer = ask_ai(protected, doc_context=ctx, workspace=active_ws)
             last_answer = answer
             print("\nAssistant:", answer)
 

@@ -41,6 +41,7 @@ from snippet_dialog import SnippetShelfDialog
 from diagnostics import DiagnosticsManager
 from diagnostics_dialog import DiagnosticsDialog
 from web_reader import read_document
+from workspace_profiles import WorkspaceManager
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -377,6 +378,8 @@ class JugnuApp:
         self.diagnostics_win = None
         self.attached_doc = None
         self.doc_win = None
+        self.workspace_manager = WorkspaceManager()
+        self.workspace_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -386,6 +389,7 @@ class JugnuApp:
             self.current_id = self.chats[-1]["id"]  # Reopen most recent saved conversation.
             self.current_persona_id = self.chats[-1].get("persona_id", "default")
         else:
+            self.current_persona_id = self.workspace_manager.get_active_profile().persona_id
             self.make_draft()
         self.apply_language()
         self.apply_theme()
@@ -717,6 +721,9 @@ class JugnuApp:
         self.persona_header_btn = Button(self.header, command=self.show_persona_quick_menu,
                                          relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
         self.persona_header_btn.pack(side="right", padx=(0, 8), pady=14)
+        self.workspace_btn = Button(self.header, command=self.show_workspace_quick_menu,
+                                    relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
+        self.workspace_btn.pack(side="right", padx=(0, 8), pady=14)
         # Shown only while speech is playing (see poll_speech); packed after status, so it sits left of it.
         self.stop_btn = Button(self.header, text="⏹  Stop", command=self.stop_speaking,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
@@ -917,6 +924,8 @@ class JugnuApp:
                                   activeforeground="white", cursor="hand2")
         self.persona_header_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
                                           activeforeground=c["text"], cursor="hand2")
+        self.workspace_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
+                                     activeforeground=c["text"], cursor="hand2")
         self.history_list.configure(bg=c["sidebar"], fg=c["text"],
                                     selectbackground=c["accent"], selectforeground="white")
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
@@ -1376,6 +1385,7 @@ class JugnuApp:
         self.header_title.configure(text=self.t("header_title"))
         self.export_btn.configure(text=self.t("export_btn"))
         self.send_btn.configure(text=self.t("send_btn"))
+        self.workspace_btn.configure(text=self.workspace_button_text())
         self.attach_doc_btn.configure(text=self.attach_doc_button_text())
         self.privacy_btn.configure(text=self.privacy_button_text())
         self.mic_btn.configure(text=self.mic_button_text())
@@ -1835,6 +1845,209 @@ class JugnuApp:
             menu.tk_popup(x, y)
         finally:
             menu.grab_release()
+
+    def workspace_button_text(self):
+        return self.t("ws_header_btn", name=self.workspace_manager.get_active_profile().name)
+
+    def switch_workspace(self, name_or_id):
+        ws = self.workspace_manager.switch_profile(name_or_id)
+        self.current_persona_id = ws.persona_id
+        chat = self.current_chat()
+        if chat is not None:
+            chat["persona_id"] = ws.persona_id
+            if chat in self.chats:
+                self.save_history()
+        self.workspace_btn.configure(text=self.workspace_button_text())
+        self.update_persona_ui()
+        self.set_status("ws_switched_status", name=ws.name)
+        return ws
+
+    def show_workspace_quick_menu(self, _event=None):
+        c = self.colors
+        menu = tk.Menu(self.root, tearoff=0, bg=c["panel"], fg=c["text"],
+                       activebackground=c["accent"], activeforeground="white")
+        active = self.workspace_manager.get_active_profile()
+        for prof in self.workspace_manager.list_profiles():
+            prefix = "✓ " if prof.id == active.id else "   "
+            menu.add_command(
+                label=f"{prefix}{prof.name}",
+                command=lambda pid=prof.id: self.switch_workspace(pid),
+            )
+        menu.add_separator()
+        menu.add_command(label=self.t("ws_menu_manage"), command=self.open_workspace_dialog)
+        try:
+            x = self.workspace_btn.winfo_rootx()
+            y = self.workspace_btn.winfo_rooty() + self.workspace_btn.winfo_height() + 2
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def open_workspace_dialog(self):
+        if getattr(self, "workspace_win", None) and self.workspace_win.winfo_exists():
+            self.workspace_win.lift()
+            self.workspace_win.focus_force()
+            return self.workspace_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("ws_dialog_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("680x460")
+        win.transient(self.root)
+        self.workspace_win = win
+
+        outer = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        outer.pack(fill="both", expand=True)
+
+        left = tk.Frame(outer, bg=c["sidebar"], width=210)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        lb = tk.Listbox(left, bg=c["sidebar"], fg=c["text"], relief="flat",
+                        font=("Segoe UI", 10), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, padx=6, pady=6)
+
+        form = tk.Frame(outer, bg=c["bg"])
+        form.pack(side="left", fill="both", expand=True)
+
+        def make_entry(label_key):
+            tk.Label(form, text=self.t(label_key), bg=c["bg"], fg=c["muted"],
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            e = tk.Entry(form, bg=c["entry"], fg=c["text"], insertbackground=c["text"],
+                         relief="flat", font=("Segoe UI", 10))
+            e.pack(fill="x", pady=(2, 8), ipady=4)
+            return e
+
+        name_entry = make_entry("ws_name_label")
+        model_entry = make_entry("ws_model_label")
+        persona_entry = make_entry("ws_persona_label")
+
+        row_num = tk.Frame(form, bg=c["bg"])
+        row_num.pack(fill="x", pady=(0, 8))
+        left_n = tk.Frame(row_num, bg=c["bg"])
+        left_n.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        tk.Label(left_n, text=self.t("ws_temp_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        temp_entry = tk.Entry(left_n, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        temp_entry.pack(fill="x", ipady=4)
+
+        right_n = tk.Frame(row_num, bg=c["bg"])
+        right_n.pack(side="left", fill="x", expand=True)
+        tk.Label(right_n, text=self.t("ws_ctx_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        ctx_entry = tk.Entry(right_n, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        ctx_entry.pack(fill="x", ipady=4)
+
+        tk.Label(form, text=self.t("ws_notes_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        notes_text = tk.Text(form, height=4, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 9))
+        notes_text.pack(fill="x", pady=(2, 10))
+
+        selected_id = [self.workspace_manager.get_active_profile().id]
+
+        def refresh_list(select_id=None):
+            lb.delete(0, "end")
+            active_id = self.workspace_manager.get_active_profile().id
+            profs = self.workspace_manager.list_profiles()
+            target_idx = 0
+            for idx, prof in enumerate(profs):
+                mark = "✓ " if prof.id == active_id else "   "
+                lb.insert("end", f"{mark}{prof.name}")
+                if select_id and prof.id == select_id:
+                    target_idx = idx
+            if profs:
+                lb.selection_set(target_idx)
+                load_form(profs[target_idx])
+
+        def load_form(prof):
+            selected_id[0] = prof.id
+            for ent, val in ((name_entry, prof.name), (model_entry, prof.default_model),
+                             (persona_entry, prof.persona_id), (temp_entry, str(prof.temperature)),
+                             (ctx_entry, str(prof.num_ctx))):
+                ent.delete(0, "end")
+                ent.insert(0, val)
+            notes_text.delete("1.0", "end")
+            notes_text.insert("1.0", prof.pinned_notes)
+
+        def on_select(_evt=None):
+            sel = lb.curselection()
+            if sel:
+                profs = self.workspace_manager.list_profiles()
+                if sel[0] < len(profs):
+                    load_form(profs[sel[0]])
+
+        lb.bind("<<ListboxSelect>>", on_select)
+
+        def do_new():
+            selected_id[0] = None
+            name_entry.delete(0, "end")
+            model_entry.delete(0, "end")
+            persona_entry.delete(0, "end")
+            persona_entry.insert(0, "default")
+            temp_entry.delete(0, "end")
+            temp_entry.insert(0, "0.6")
+            ctx_entry.delete(0, "end")
+            ctx_entry.insert(0, "4096")
+            notes_text.delete("1.0", "end")
+            name_entry.focus_set()
+
+        def do_save():
+            try:
+                kwargs = {
+                    "name": name_entry.get().strip(),
+                    "default_model": model_entry.get().strip(),
+                    "persona_id": persona_entry.get().strip() or "default",
+                    "temperature": float(temp_entry.get().strip()),
+                    "num_ctx": int(ctx_entry.get().strip()),
+                    "pinned_notes": notes_text.get("1.0", "end-1c").strip(),
+                }
+                if selected_id[0]:
+                    prof = self.workspace_manager.update_profile(selected_id[0], **kwargs)
+                else:
+                    prof = self.workspace_manager.create_profile(**kwargs)
+                refresh_list(select_id=prof.id)
+                self.workspace_btn.configure(text=self.workspace_button_text())
+                return prof
+            except Exception as exc:
+                messagebox.showerror(self.t("ws_error_title"), str(exc), parent=win)
+                return None
+
+        def do_activate():
+            if not selected_id[0]:
+                prof = do_save()
+                if not prof:
+                    return None
+                target = prof.id
+            else:
+                target = selected_id[0]
+            ws = self.switch_workspace(target)
+            refresh_list(select_id=ws.id)
+            return ws
+
+        def do_delete():
+            if not selected_id[0]:
+                return
+            try:
+                self.workspace_manager.delete_profile(selected_id[0])
+                self.workspace_btn.configure(text=self.workspace_button_text())
+                refresh_list()
+            except Exception as exc:
+                messagebox.showerror(self.t("ws_error_title"), str(exc), parent=win)
+
+        btns = tk.Frame(form, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("ws_switch_btn"), command=do_activate, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_save_btn"), command=do_save, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_new_btn"), command=do_new, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("ws_delete_btn"), command=do_delete, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left")
+
+        refresh_list(select_id=selected_id[0])
+        win.name_entry = name_entry
+        win.model_entry = model_entry
+        win.persona_entry = persona_entry
+        win.temp_entry = temp_entry
+        win.ctx_entry = ctx_entry
+        win.notes_text = notes_text
+        win.do_new = do_new
+        win.do_save = do_save
+        win.do_activate = do_activate
+        win.do_delete = do_delete
+        return win
 
     def open_persona_studio(self):
         if self.persona_win is not None and self.persona_win.winfo_exists():
@@ -3529,6 +3742,12 @@ class JugnuApp:
         persona_id = saved_chat.get("persona_id", self.current_persona_id)
         persona = self.persona_manager.get_persona(persona_id)
         sys_prompt = build_system_prompt(language, local_datetime_text(), persona_prompt=persona.system_prompt)
+        ws = getattr(self, "workspace_manager", None)
+        active_ws = ws.get_active_profile() if ws else None
+        if active_ws:
+            ws_notes = active_ws.format_context_notes()
+            if ws_notes:
+                sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
         doc = getattr(self, "attached_doc", None)
         if doc and doc.chunks:
             last_user = next(
@@ -3541,11 +3760,16 @@ class JugnuApp:
         messages = build_messages(sys_prompt, saved_chat.get("messages", []))
         # The request itself is shared with the command-line version (core.py); the wording
         # of each failure below is this window's own, so it can be translated.
-        model_options = {"num_predict": 256, "temperature": persona.temperature}
-        if persona.num_ctx:
-            model_options["num_ctx"] = persona.num_ctx
-        result = ollama_chat(messages, timeout=180, keep_alive="10m",
-                             options=model_options)
+        use_ws_opts = bool(active_ws and persona_id == active_ws.persona_id)
+        temp = active_ws.temperature if use_ws_opts else persona.temperature
+        num_ctx = active_ws.num_ctx if use_ws_opts else (persona.num_ctx or (active_ws.num_ctx if active_ws else None))
+        model_options = {"num_predict": 256, "temperature": temp}
+        if num_ctx:
+            model_options["num_ctx"] = num_ctx
+        chat_kwargs = {"timeout": 180, "keep_alive": "10m", "options": model_options}
+        if active_ws and active_ws.default_model:
+            chat_kwargs["model"] = active_ws.default_model
+        result = ollama_chat(messages, **chat_kwargs)
         is_error = True
         if result.ok and result.answer:
             answer, is_error = result.answer, False
