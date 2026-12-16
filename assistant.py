@@ -23,6 +23,7 @@ from macros import MacroManager
 from rag_engine import RAGEngine
 from chat_tree import ChatTree
 from vision_ingest import load_image_file, resolve_vision_model
+from tool_sandbox import ToolAgentLoop
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -144,8 +145,9 @@ def show_help():
     print("15. /branches           - Inspect conversation tree branches")
     print("16. /checkout <id>      - Switch active branch node")
     print("17. /image <path|clear> - Attach image for offline vision Q&A")
-    print("18. help                - Show available commands")
-    print("19. bye                 - Exit the assistant")
+    print("18. /tools <on|off>     - Toggle approval-gated workspace tool loop")
+    print("19. help                - Show available commands")
+    print("20. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -243,7 +245,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   workspace_manager: WorkspaceManager = None,
                   macro_manager: MacroManager = None,
                   rag_engine: RAGEngine = None,
-                  chat_tree: ChatTree = None):
+                  chat_tree: ChatTree = None,
+                  workspace_root: str = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
@@ -253,9 +256,24 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     kb = rag_engine or RAGEngine()
     tree = chat_tree or ChatTree()
     kb_enabled = True
+    tools_enabled = False
     last_answer = ""
     attached_doc = None
     pending_image = None
+
+    def cli_tool_approval(tool_name, args, is_read_only):
+        kind = "read-only" if is_read_only else "EXECUTION"
+        raw = input(
+            f"\n[Tool Approval - {kind}] Run '{tool_name}' with {args}? "
+            "(A)pprove once / (R)ead-only session / (D)eny [D]: "
+        ).strip().lower()
+        if raw in ("r", "ro", "read", "readonly"):
+            return "allow_read_only"
+        if raw in ("a", "y", "yes", "approve"):
+            return "allow_once"
+        return "deny"
+
+    tool_loop = ToolAgentLoop(workspace_root=workspace_root or ".", approval_cb=cli_tool_approval)
 
     while True:
         user_input = input("\nYou: ").strip()
@@ -312,6 +330,18 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+
+        # Tool Sandbox Toggle
+        elif command == "/tools" or command.startswith("/tools "):
+            arg = user_input[6:].strip().lower()
+            if not arg:
+                print(f"\n[Tools] Workspace tool loop is {'on' if tools_enabled else 'off'}.")
+            elif arg in ("on", "off"):
+                tools_enabled = arg == "on"
+                tool_loop.allow_read_only_session = False
+                print(f"\n[Tools] Workspace tool loop set to: {'on' if tools_enabled else 'off'}.")
+            else:
+                print("\n[Tools] Usage: /tools <on|off>")
 
         # Vision / Multimodal Image Attachment
         elif command == "/image" or command.startswith("/image "):
@@ -514,14 +544,30 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                     vision_override = route["model"]
                 elif route.get("warning"):
                     print(f"[Vision] Warning: {route['warning']}")
-            answer = ask_ai(
-                protected,
-                doc_context=ctx,
-                workspace=active_ws,
-                model_override=vision_override,
-                kb_context=kb_ctx,
-                history_messages=tree.active_messages(),
-            )
+            if tools_enabled:
+                from core import build_messages as _build_msgs
+                sys_p = SYSTEM_PROMPT
+                if kb_ctx:
+                    sys_p = f"{sys_p}\n\n{kb_ctx}"
+                if ctx:
+                    sys_p = f"{sys_p}\n\n{ctx}"
+                msgs = _build_msgs(sys_p, tree.active_messages())
+                t_res = tool_loop.run(msgs, model=vision_override or active_ws.default_model or None)
+                if t_res.trace:
+                    print("\n[Tool Trace]")
+                    for step in t_res.trace:
+                        st_lbl = "APPROVED" if step.get("approved") else "DENIED"
+                        print(f"  - {step['tool']} ({st_lbl})")
+                answer = t_res.answer if t_res.ok else f"An error occurred: {t_res.detail}"
+            else:
+                answer = ask_ai(
+                    protected,
+                    doc_context=ctx,
+                    workspace=active_ws,
+                    model_override=vision_override,
+                    kb_context=kb_ctx,
+                    history_messages=tree.active_messages(),
+                )
             pending_image = None
             tree.append_message("assistant", answer)
             last_answer = answer

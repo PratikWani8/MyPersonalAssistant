@@ -47,6 +47,7 @@ from macros import MacroManager, shortcut_to_tk_sequence
 from rag_engine import RAGEngine
 from chat_tree import ChatTree, ensure_chat_tree, sync_chat_tree
 from vision_ingest import load_clipboard_image, load_image_file, resolve_vision_model
+from tool_sandbox import ToolAgentLoop
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -395,6 +396,8 @@ class JugnuApp:
         self.tree_win = None
         self.pending_images = []
         self._bubble_photos = []
+        self.tools_enabled = False
+        self.tool_loop = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -756,6 +759,9 @@ class JugnuApp:
         self.workspace_btn = Button(self.header, command=self.show_workspace_quick_menu,
                                     relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
         self.workspace_btn.pack(side="right", padx=(0, 8), pady=14)
+        self.tools_btn = Button(self.header, command=self.toggle_tools_enabled,
+                                relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=4)
+        self.tools_btn.pack(side="right", padx=(0, 8), pady=14)
         # Shown only while speech is playing (see poll_speech); packed after status, so it sits left of it.
         self.stop_btn = Button(self.header, text="⏹  Stop", command=self.stop_speaking,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
@@ -964,6 +970,10 @@ class JugnuApp:
                                           activeforeground=c["text"], cursor="hand2")
         self.workspace_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
                                      activeforeground=c["text"], cursor="hand2")
+        t_bg = c["accent2"] if getattr(self, "tools_enabled", False) else c["panel"]
+        t_fg = "white" if getattr(self, "tools_enabled", False) else c["text"]
+        self.tools_btn.configure(bg=t_bg, fg=t_fg, activebackground=c["border"],
+                                 activeforeground=c["text"], cursor="hand2")
         self.history_list.configure(bg=c["sidebar"], fg=c["text"],
                                     selectbackground=c["accent"], selectforeground="white")
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
@@ -1455,6 +1465,7 @@ class JugnuApp:
         self.export_btn.configure(text=self.t("export_btn"))
         self.send_btn.configure(text=self.t("send_btn"))
         self.workspace_btn.configure(text=self.workspace_button_text())
+        self.tools_btn.configure(text=self.t("tools_btn_on" if getattr(self, "tools_enabled", False) else "tools_btn_off"))
         self.attach_doc_btn.configure(text=self.attach_doc_button_text())
         self.attach_img_btn.configure(text=self.t("img_attach_btn"))
         self.privacy_btn.configure(text=self.privacy_button_text())
@@ -3873,6 +3884,71 @@ class JugnuApp:
         self._refresh_image_preview_bar()
         self.set_status("img_cleared_status")
 
+    def toggle_tools_enabled(self):
+        self.tools_enabled = not getattr(self, "tools_enabled", False)
+        if not self.tools_enabled and getattr(self, "tool_loop", None):
+            self.tool_loop.allow_read_only_session = False
+        c = self.colors
+        if hasattr(self, "tools_btn"):
+            self.tools_btn.configure(
+                text=self.t("tools_btn_on" if self.tools_enabled else "tools_btn_off"),
+                bg=c["accent2"] if self.tools_enabled else c["panel"],
+                fg="white" if self.tools_enabled else c["text"],
+            )
+        return self.tools_enabled
+
+    def show_tool_approval_modal(self, tool_name, args, is_read_only, on_done=None):
+        """Display explicit Tool Approval Gate modal (Approve Once / Read-Only / Deny)."""
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("tool_approval_title"))
+        win.configure(bg=c["panel"])
+        win.geometry("460x220")
+        win.transient(self.root)
+        win.grab_set()
+
+        access = "Read-Only" if is_read_only else "Code Execution"
+        body = self.t("tool_approval_body", tool=tool_name, access=access, args=json.dumps(args or {}, ensure_ascii=False))
+        tk.Label(win, text=self.t("tool_approval_title"), bg=c["panel"], fg=c["accent2"], font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16, pady=(14, 6))
+        tk.Label(win, text=body, bg=c["panel"], fg=c["text"], font=("Consolas", 9), justify="left", wraplength=420).pack(anchor="w", padx=16, pady=(0, 14))
+
+        decision = ["deny"]
+        row = tk.Frame(win, bg=c["panel"])
+        row.pack(fill="x", padx=16)
+
+        def pick(val):
+            decision[0] = val
+            if win.winfo_exists():
+                win.destroy()
+            if on_done:
+                on_done(val)
+
+        Button(row, text=self.t("tool_approve_once_btn"), command=lambda: pick("allow_once"), bg=c["accent"], fg="white", relief="flat", padx=10, pady=5).pack(side="left", padx=(0, 6))
+        if is_read_only:
+            Button(row, text=self.t("tool_allow_ro_btn"), command=lambda: pick("allow_read_only"), bg=c["sidebar"], fg=c["text"], relief="flat", padx=10, pady=5).pack(side="left", padx=(0, 6))
+        Button(row, text=self.t("tool_deny_btn"), command=lambda: pick("deny"), bg=c["danger"], fg=c["accent2"], relief="flat", padx=10, pady=5).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", lambda: pick("deny"))
+        win.pick = pick
+        win.decision_ref = decision
+        return win
+
+    def request_tool_approval(self, tool_name, args, is_read_only):
+        """Thread-safe approval gate bridging worker thread to Tkinter main thread."""
+        done = threading.Event()
+        holder = ["deny"]
+
+        def _open():
+            self.show_tool_approval_modal(
+                tool_name,
+                args,
+                is_read_only,
+                on_done=lambda val: (holder.__setitem__(0, val), done.set()),
+            )
+
+        self.root.after(0, _open)
+        done.wait()
+        return holder[0]
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -4019,6 +4095,7 @@ class JugnuApp:
                     node_id=node.id,
                     sibling_info=tree.sibling_info(node.id),
                     images=node.images,
+                    trace=node.trace,
                 )
         self.root.after(50, lambda: self.canvas.yview_moveto(1.0))
 
@@ -4180,7 +4257,7 @@ class JugnuApp:
             txt.insert("1.0", text)
             return text, []
 
-    def add_bubble(self, role, text, timestamp=None, node_id=None, sibling_info=(1, 1), images=None):
+    def add_bubble(self, role, text, timestamp=None, node_id=None, sibling_info=(1, 1), images=None, trace=None):
         c = self.colors
         is_user = role == "user"
         row = tk.Frame(self.messages_frame, bg=c["bg"])
@@ -4321,6 +4398,34 @@ class JugnuApp:
             measure_text, embedded_buttons = self.fill_bubble_text(txt, text, segments)
             txt.configure(width=self.bubble_cols(txt, measure_text, canvas_w))
         txt.pack(fill="x", padx=12, pady=(2, 10))
+
+        if not is_user and trace:
+            trace_box = tk.Frame(bubble, bg=c["panel"], padx=8, pady=6)
+            trace_lines = "\n".join(
+                f"• {s.get('tool')} [{'APPROVED' if s.get('approved') else 'DENIED'}]: {str(s.get('output', ''))[:160]}"
+                for s in trace
+            )
+            trace_lbl = tk.Label(trace_box, text=trace_lines, bg=c["panel"], fg=c["muted"],
+                                 font=("Consolas", 8), justify="left", anchor="w", wraplength=420)
+            trace_lbl.pack(fill="x")
+            trace_open = [False]
+
+            def toggle_trace():
+                trace_open[0] = not trace_open[0]
+                if trace_open[0]:
+                    trace_box.pack(fill="x", padx=12, pady=(0, 8))
+                    trace_btn.configure(text=self.t("tool_trace_hide", count=len(trace)))
+                else:
+                    trace_box.pack_forget()
+                    trace_btn.configure(text=self.t("tool_trace_show", count=len(trace)))
+
+            trace_btn = Button(header, text=self.t("tool_trace_show", count=len(trace)),
+                               command=toggle_trace, font=("Segoe UI", 8, "bold"),
+                               relief="flat", bd=0, bg=bubble["bg"], fg=c["accent"], cursor="hand2", padx=5, pady=1)
+            trace_btn.pack(side="right", padx=(4, 0))
+            bubble.trace_btn = trace_btn
+            bubble.trace_box = trace_box
+            bubble.toggle_trace = toggle_trace
 
         # Forward mouse wheel events so scrolling over bubbles scrolls the canvas
         widgets_to_bind = [row, bubble, header, name_lbl, copy_btn, txt]
@@ -4622,7 +4727,14 @@ class JugnuApp:
                 model_name = route["model"]
         if model_name:
             chat_kwargs["model"] = model_name
-        result = ollama_chat(messages, **chat_kwargs)
+        trace = None
+        if getattr(self, "tools_enabled", False):
+            if getattr(self, "tool_loop", None) is None:
+                self.tool_loop = ToolAgentLoop(workspace_root=os.getcwd(), approval_cb=self.request_tool_approval)
+            result = self.tool_loop.run(messages, **chat_kwargs)
+            trace = result.trace
+        else:
+            result = ollama_chat(messages, **chat_kwargs)
         is_error = True
         if result.ok and result.answer:
             answer, is_error = result.answer, False
@@ -4636,16 +4748,16 @@ class JugnuApp:
             answer = get_string(language, "error_connection")
         else:
             answer = get_string(language, "error_generic", error=result.detail)
-        self.root.after(0, lambda: self.finish_answer(answer, chat_id, is_error=is_error))
+        self.root.after(0, lambda: self.finish_answer(answer, chat_id, is_error=is_error, trace=trace))
 
-    def finish_answer(self, answer, chat_id=None, is_error=False):
+    def finish_answer(self, answer, chat_id=None, is_error=False, trace=None):
         chat = self.current_chat()
         if chat_id:
             chat = next((c for c in self.chats if c.get("id") == chat_id), None)
         time_now = message_time_text()
         if chat and isinstance(answer, str) and answer.strip():
             tree = ensure_chat_tree(chat)
-            ans_node = tree.append_message("assistant", answer, timestamp=time_now, is_error=is_error)
+            ans_node = tree.append_message("assistant", answer, timestamp=time_now, is_error=is_error, trace=trace)
             sync_chat_tree(chat, tree)
             self.save_history()
         else:
@@ -4653,9 +4765,9 @@ class JugnuApp:
         # Only display if the user is still viewing the chat that received the answer.
         if chat and chat.get("id") == self.current_id:
             if ans_node:
-                self.add_bubble("assistant", answer, timestamp=time_now, node_id=ans_node.id, sibling_info=tree.sibling_info(ans_node.id))
+                self.add_bubble("assistant", answer, timestamp=time_now, node_id=ans_node.id, sibling_info=tree.sibling_info(ans_node.id), trace=trace)
             else:
-                self.add_bubble("assistant", answer, timestamp=time_now)
+                self.add_bubble("assistant", answer, timestamp=time_now, trace=trace)
             self.canvas.yview_moveto(1.0)
             if self.voice_enabled:
                 self.tts.speak(plain_text(answer))

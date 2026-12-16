@@ -47,6 +47,7 @@ Contributors can earn points on the leaderboard based on merged PRs tagged with:
 - 📚 Local Semantic Vector Knowledge Base (RAG): Recursively index `.md`, `.txt`, `.py`, `.json`, and `.csv` files into `rag_index.json` with SHA-256 incremental re-indexing, Ollama `/api/embeddings` (`core.embed_texts`) + automatic BM25/TF-IDF lexical fallback, `[KB #N]` source citations, background desktop indexing worker, and CLI `/kb add|search|clear` commands (`rag_engine.py`)
 - 🌳 Non-Linear Conversation Tree Branching & Explorer: Tree-structured message history (`chat_tree.py`) with lossless migration from legacy flat `jugnu_history.json` & encrypted `vault.py` chats, inline `◀ 2/3 ▶` sibling switchers, `Fork` / `Edit & Fork` actions, interactive `Conversation Tree Explorer` dialog, and CLI `/fork`, `/branches`, `/checkout <id>` commands
 - 🖼 Offline Multimodal Image & Screenshot Q&A: Validate, resize/compress, and base64-encode `.png`/`.jpg`/`.webp` images or clipboard screenshots (`Ctrl+Shift+I`), route cleanly to installed Ollama vision models (`llava`, `moondream`, etc.) via `core.py`, show preview strip & inline bubble thumbnails in `desktop_app.py`, and use `/image <path|clear>` in `assistant.py` (`vision_ingest.py`)
+- 🛠️ Approval-Gated Workspace Tool Loop: Scoped local tools (`read_workspace_file`, `list_directory`, `search_text`, `run_python_snippet`, `system_datetime`) with strict path-traversal blocking, timeouts, output truncation, native + JSON fallback multi-step tool loop (`core.chat_raw`), desktop Approval Gate modal & collapsible trace cards, and CLI `/tools <on|off>` (`tool_sandbox.py`)
 - 📝 Persistent chat history
 - ➕ New Chat & Clear Current Chat options
 - 🌓 Dark and Light Mode support
@@ -95,8 +96,9 @@ JUGNU has two front ends, a desktop window and a terminal version, that share on
 | `rag_engine.py` | Offline multi-document RAG Knowledge Base persisted in `rag_index.json` with content-hash incremental indexing, hybrid semantic + BM25 retrieval, and `[KB #N]` citations |
 | `chat_tree.py` | Non-linear conversation tree engine with lossless flat-chat migration, message forking, edit-and-fork, and sibling branch navigation |
 | `vision_ingest.py` | Multimodal image/clipboard validation, optional Pillow resize/compression with stdlib header fallback, base64 encoding, and vision model routing |
+| `tool_sandbox.py` | Workspace-confined tools, path-traversal guard, timeout/output truncation, approval gate, and multi-step tool-calling loop |
 | `history_lock.py` | Stops two windows from using the same chat history |
-| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`, `test_chat_tree.py`, `test_vision_ingest.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`, `test_chat_tree.py`, `test_vision_ingest.py`, `test_tool_sandbox.py`) |
 
 If something must behave the same in the window and in the terminal, it belongs in `core.py`. Wording and layout stay in the file that shows them.
 
