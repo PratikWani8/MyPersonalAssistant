@@ -282,6 +282,37 @@ def chat(messages, *, model=None, timeout=120, keep_alive=None, options=None):
         return ChatResult(error=ERROR_OTHER, detail=str(error))
 
 
+def chat_raw(messages, *, model=None, timeout=120, keep_alive=None, options=None, tools=None) -> dict:
+    """Send chat messages (with optional Ollama tool schemas) and return raw message dict."""
+    payload = {"model": model or MODEL, "messages": messages, "stream": False}
+    if keep_alive is not None:
+        payload["keep_alive"] = keep_alive
+    if options is not None:
+        payload["options"] = options
+    if tools:
+        payload["tools"] = tools
+    try:
+        response = requests.post(OLLAMA_URL, json=payload, timeout=timeout)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("message"), dict):
+            return {"ok": False, "error": ERROR_INVALID, "detail": "Invalid Ollama message object."}
+        msg = data["message"]
+        return {
+            "ok": True,
+            "content": str(msg.get("content") or "").strip(),
+            "tool_calls": msg.get("tool_calls") or [],
+            "error": None,
+            "detail": "",
+        }
+    except requests.Timeout:
+        return {"ok": False, "error": ERROR_TIMEOUT, "detail": "Model request timed out."}
+    except requests.ConnectionError:
+        return {"ok": False, "error": ERROR_CONNECTION, "detail": "Cannot connect to Ollama."}
+    except Exception as exc:
+        return {"ok": False, "error": ERROR_OTHER, "detail": str(exc)}
+
+
 def list_local_models(timeout: int = 3) -> list[str]:
     """List available local model names from Ollama, with fallback presets."""
     try:

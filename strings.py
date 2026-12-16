@@ -386,6 +386,16 @@ STRINGS = {
         "img_cleared_status": "Attached image cleared.",
         "img_error_title": "Image Attachment Error",
         "img_vision_warning_title": "Vision Model Notice",
+        # Tool Sandbox & Approval Gate
+        "tools_btn_on": "🛠 Tools: ON",
+        "tools_btn_off": "🛠 Tools: OFF",
+        "tool_approval_title": "Approve Local Tool Call",
+        "tool_approval_body": "JUGNU wants to run '{tool}' ({access}):\n\n{args}",
+        "tool_approve_once_btn": "Approve Once",
+        "tool_allow_ro_btn": "Allow Read-Only (Session)",
+        "tool_deny_btn": "Deny",
+        "tool_trace_show": "▶ Tool Trace ({count})",
+        "tool_trace_hide": "▼ Hide Trace ({count})",
         # Search and Export
         "search_placeholder": "🔍 Search chats... (Ctrl+F)",
         "search_matches_count": "{count} found",
@@ -905,6 +915,16 @@ STRINGS = {
         "img_cleared_status": "Attached image hata diya gaya.",
         "img_error_title": "Image Attachment Error",
         "img_vision_warning_title": "Vision Model Notice",
+        # Tool Sandbox & Approval Gate
+        "tools_btn_on": "🛠 Tools: CHALU",
+        "tools_btn_off": "🛠 Tools: BAND",
+        "tool_approval_title": "Tool Call Approve Karein",
+        "tool_approval_body": "JUGNU '{tool}' ({access}) chalana chahta hai:\n\n{args}",
+        "tool_approve_once_btn": "Ek Baar Approve",
+        "tool_allow_ro_btn": "Read-Only Allow (Session)",
+        "tool_deny_btn": "Deny Karein",
+        "tool_trace_show": "▶ Tool Trace ({count})",
+        "tool_trace_hide": "▼ Trace Chhupayein ({count})",
         # Search and Export
         "search_placeholder": "🔍 Chats dhoondein... (Ctrl+F)",
         "search_matches_count": "{count} mile",
