@@ -53,6 +53,7 @@ from rag_engine import RAGEngine
 from chat_tree import ChatTree, ensure_chat_tree, sync_chat_tree
 from vision_ingest import load_clipboard_image, load_image_file, resolve_vision_model
 from tool_sandbox import ToolAgentLoop
+from memory_store import MemoryStore
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -539,6 +540,8 @@ class JugnuApp:
         self._bubble_photos = []
         self.tools_enabled = False
         self.tool_loop = None
+        self.memory_store = MemoryStore()
+        self.memory_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -569,6 +572,7 @@ class JugnuApp:
         self.macros_btn.configure(text=self.t("macros_btn"))
         self.kb_btn.configure(text=self.t("kb_btn"))
         self.tree_btn.configure(text=self.t("tree_btn"))
+        self.memory_btn.configure(text=self.t("mem_btn"))
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -900,6 +904,9 @@ class JugnuApp:
         self.tree_btn = Button(self.sidebar, command=self.open_tree_explorer_dialog,
                                relief="flat", pady=10)
         self.tree_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.memory_btn = Button(self.sidebar, command=self.open_memory_dialog,
+                                 relief="flat", pady=10)
+        self.memory_btn.pack(fill="x", padx=12, pady=(0, 8))
         self.language_btn = Button(self.sidebar, command=self.toggle_language,
                                       relief="flat", pady=10)
         self.language_btn.pack(fill="x", padx=12, pady=(0, 8))
@@ -2393,7 +2400,7 @@ class JugnuWindow(QMainWindow):
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
-                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn, self.tree_btn]:
+                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn, self.tree_btn, self.memory_btn]:
             btn.configure(bg=c["accent"], fg="white", activebackground=c["accent2"],
                           activeforeground="white", cursor="hand2")
         self.voice_btn.configure(text=self.voice_button_text())
@@ -3121,6 +3128,7 @@ class JugnuWindow(QMainWindow):
         self.macros_btn.configure(text=self.t("macros_btn"))
         self.kb_btn.configure(text=self.t("kb_btn"))
         self.tree_btn.configure(text=self.t("tree_btn"))
+        self.memory_btn.configure(text=self.t("mem_btn"))
         self.update_voice_window()
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
@@ -5714,6 +5722,136 @@ class JugnuWindow(QMainWindow):
         done.wait()
         return holder[0]
 
+    def open_memory_dialog(self):
+        """Open Long-Term User Memory Inspector dialog (search, edit, pin, delete, pause)."""
+        if getattr(self, "memory_win", None) and self.memory_win.winfo_exists():
+            self.memory_win.lift()
+            self.memory_win.focus_force()
+            return self.memory_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("mem_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("720x500")
+        win.transient(self.root)
+        self.memory_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+
+        enabled_var = tk.BooleanVar(value=self.memory_store.enabled)
+        tk.Checkbutton(
+            body,
+            text=self.t("mem_toggle_label"),
+            variable=enabled_var,
+            bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+            activebackground=c["bg"], activeforeground=c["accent"],
+            command=lambda: self.memory_store.set_enabled(bool(enabled_var.get())),
+        ).pack(anchor="w", pady=(0, 8))
+
+        tk.Label(body, text=self.t("mem_search_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        search_entry = tk.Entry(body, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        search_entry.pack(fill="x", pady=(2, 8), ipady=4)
+
+        lb = tk.Listbox(body, height=9, bg=c["panel"], fg=c["text"], relief="flat",
+                        font=("Segoe UI", 9), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, pady=(0, 8))
+
+        tk.Label(body, text=self.t("mem_cat_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        cat_entry = tk.Entry(body, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        cat_entry.pack(fill="x", pady=(2, 6), ipady=4)
+        cat_entry.insert(0, "preference")
+
+        tk.Label(body, text=self.t("mem_fact_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        fact_entry = tk.Entry(body, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        fact_entry.pack(fill="x", pady=(2, 10), ipady=4)
+
+        mem_ids = []
+        selected_id = [None]
+
+        def refresh_list():
+            lb.delete(0, "end")
+            mem_ids.clear()
+            items = self.memory_store.list_memories(query=search_entry.get().strip() or None)
+            for item in items:
+                pin = "📌 " if item.pinned else ""
+                lb.insert("end", f"{pin}[{item.category}] {item.fact}")
+                mem_ids.append(item.id)
+
+        def on_select(_evt=None):
+            sel = lb.curselection()
+            if sel and sel[0] < len(mem_ids):
+                m = self.memory_store.get_memory(mem_ids[sel[0]])
+                if m:
+                    selected_id[0] = m.id
+                    cat_entry.delete(0, "end")
+                    cat_entry.insert(0, m.category)
+                    fact_entry.delete(0, "end")
+                    fact_entry.insert(0, m.fact)
+
+        lb.bind("<<ListboxSelect>>", on_select)
+        search_entry.bind("<KeyRelease>", lambda _e: refresh_list())
+
+        def do_save():
+            fact = fact_entry.get().strip()
+            cat = cat_entry.get().strip() or "general"
+            try:
+                if selected_id[0] and self.memory_store.get_memory(selected_id[0]):
+                    entry = self.memory_store.update_memory(selected_id[0], fact=fact, category=cat)
+                else:
+                    entry = self.memory_store.remember(fact, category=cat)
+                selected_id[0] = None
+                fact_entry.delete(0, "end")
+                refresh_list()
+                return entry
+            except Exception as exc:
+                messagebox.showerror(self.t("mem_error_title"), str(exc), parent=win)
+                return None
+
+        def do_pin():
+            sel = lb.curselection()
+            mid = mem_ids[sel[0]] if (sel and sel[0] < len(mem_ids)) else selected_id[0]
+            if mid:
+                self.memory_store.toggle_pin(mid)
+                refresh_list()
+
+        def do_forget():
+            sel = lb.curselection()
+            mid = mem_ids[sel[0]] if (sel and sel[0] < len(mem_ids)) else selected_id[0]
+            if mid:
+                self.memory_store.forget(mid)
+                selected_id[0] = None
+                fact_entry.delete(0, "end")
+                refresh_list()
+
+        def do_clear():
+            self.memory_store.clear()
+            selected_id[0] = None
+            fact_entry.delete(0, "end")
+            refresh_list()
+
+        btns = tk.Frame(body, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("mem_add_btn"), command=do_save, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("mem_pin_btn"), command=do_pin, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("mem_delete_btn"), command=do_forget, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("mem_clear_btn"), command=do_clear, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="right")
+
+        refresh_list()
+        win.enabled_var = enabled_var
+        win.search_entry = search_entry
+        win.listbox = lb
+        win.mem_ids = mem_ids
+        win.cat_entry = cat_entry
+        win.fact_entry = fact_entry
+        win.refresh_list = refresh_list
+        win.do_save = do_save
+        win.do_pin = do_pin
+        win.do_forget = do_forget
+        win.do_clear = do_clear
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -6528,6 +6666,8 @@ class JugnuWindow(QMainWindow):
         tree = ensure_chat_tree(chat)
         new_node = tree.append_message("user", user_text, timestamp=time_now, images=attached_imgs)
         sync_chat_tree(chat, tree)
+        if getattr(self, "memory_store", None):
+            self.memory_store.extract_from_text(user_text, source_chat_id=chat.get("id", ""))
         self.pending_images = []
         if hasattr(self, "image_preview_bar"):
             self._refresh_image_preview_bar()
@@ -6687,6 +6827,11 @@ class JugnuWindow(QMainWindow):
             (m.get("content", "") for m in reversed(saved_chat.get("messages", [])) if m.get("role") == "user"),
             "",
         )
+        mem = getattr(self, "memory_store", None)
+        if mem:
+            mem_ctx = mem.format_context(last_user)
+            if mem_ctx:
+                sys_prompt = f"{sys_prompt}\n\n{mem_ctx}"
         rag = getattr(self, "rag_engine", None)
         if getattr(self, "kb_enabled", False) and rag and rag.chunks and last_user:
             kb_ctx = rag.format_context(last_user)
