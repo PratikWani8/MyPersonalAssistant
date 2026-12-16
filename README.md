@@ -1,10 +1,10 @@
 # JUGNU – Personal AI Assistant 🤖
 
 [![Winter of Code Social 2026](https://img.shields.io/badge/WOCS-2026-blue?style=for-the-badge&logo=github)](https://woc.codesocial.tech)
-[![Python](https://img.shields.io/badge/Python-3.8+-yellow?style=for-the-badge&logo=python)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.9+-yellow?style=for-the-badge&logo=python)](https://python.org)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=for-the-badge)](CONTRIBUTING.md)
 
-**JUGNU (Just an Unusually Genius Neural Utility)** is a personal desktop AI assistant built using Python, Tkinter, Ollama, and Llama 3.2.
+**JUGNU (Just an Unusually Genius Neural Utility)** is a personal desktop AI assistant built using Python, PySide6/Qt, Ollama, and Llama 3.2.
 
 JUGNU is designed to provide a simple and friendly AI chat experience while exploring practical AI and Machine Learning applications on the desktop.
 
@@ -59,21 +59,21 @@ Contributors can earn points on the leaderboard based on merged PRs tagged with:
 ## 🛠️ Tech Stack
 
 - **Language**: Python
-- **GUI**: Tkinter / ttk
+- **GUI**: PySide6 (Qt for Python), themed with Qt Style Sheets (`light.qss` / `dark.qss`)
 - **LLM Engine**: Ollama (Llama 3.2 3B)
 - **Networking**: Requests, JSON
 
 ## 🗂️ Project Structure
 
-JUGNU has two front ends, a desktop window and a terminal version, that share one core:
+JUGNU has a PySide6/Qt desktop interface and an optional terminal interface that share core application logic:
 
 | File | What it does |
 | --- | --- |
-| `desktop_app.py` | The desktop window (Tkinter): screens, chat history, themes, voice, buttons |
-| `assistant.py` | The terminal version: greeting, commands and its own wording |
-| `core.py` | **Shared by both.** Model name and Ollama address, clock helpers, safe calculator, "what time is it?" detector, `build_messages()` and `chat()` (the one place that talks to Ollama) |
-| `strings.py` | All text shown in the window, in English and Hinglish |
-| `markdown_render.py` | Turns Markdown in replies into styled text for the chat bubbles |
+| `desktop_app.py` | PySide6/Qt desktop window: chat history, themes, voice controls, and application screens |
+| `assistant.py` | Terminal version: greeting, commands, and terminal-specific wording |
+| `core.py` | Shared local AI logic: Ollama configuration, clock helpers, calculator, time detection, message construction, and chat requests |
+| `strings.py` | User-facing text in English and Hinglish |
+| `markdown_render.py` | Converts Markdown replies into styled chat text |
 | `tts.py` | Offline voice output |
 | `stt.py` | 100% offline local speech-to-text voice dictation engine with VAD, chunk buffering, and waveform HUD |
 | `exporter.py` | Multi-format conversation exporter (PDF, Markdown with frontmatter, HTML with syntax highlighting, JSON) |
@@ -92,6 +92,14 @@ JUGNU has two front ends, a desktop window and a terminal version, that share on
 | `web_reader.py` | Local HTML & URL documentation reader, boilerplate stripper, Markdown converter, and `[Doc #N]` citation chunker |
 | `workspace_profiles.py` | Named workspace profile manager persisted in `workspaces.json` (`default_model`, `persona_id`, `temperature`, `num_ctx`, `pinned_notes`) |
 | `diff_viewer.py` | Side-by-side and unified diff computation (`difflib`), selective hunk accept/reject, and patched output builder |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`) |
+| `workspace_profiles.py` | Named workspace profile manager persisted in `workspaces.json` (`default_model`, `persona_id`, `temperature`, `num_ctx`, `pinned_notes`) |
+| `diff_viewer.py` | Side-by-side and unified diff computation (`difflib`), selective hunk accept/reject, and patched output builder |
 | `macros.py` | Reusable quick-action macro builder persisted in `macros.json` with `{{clipboard}}`/`{{selection}}` substitution and JSON import/export |
 | `rag_engine.py` | Offline multi-document RAG Knowledge Base persisted in `rag_index.json` with content-hash incremental indexing, hybrid semantic + BM25 retrieval, and `[KB #N]` citations |
 | `chat_tree.py` | Non-linear conversation tree engine with lossless flat-chat migration, message forking, edit-and-fork, and sibling branch navigation |
@@ -99,34 +107,63 @@ JUGNU has two front ends, a desktop window and a terminal version, that share on
 | `tool_sandbox.py` | Workspace-confined tools, path-traversal guard, timeout/output truncation, approval gate, and multi-step tool-calling loop |
 | `history_lock.py` | Stops two windows from using the same chat history |
 | `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`, `test_chat_tree.py`, `test_vision_ingest.py`, `test_tool_sandbox.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`, `test_chat_tree.py`, `test_vision_ingest.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`, `test_chat_tree.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`, `test_rag_engine.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`, `test_web_reader.py`, `test_workspace_profiles.py`, `test_diff_viewer.py`, `test_macros.py`) |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`, `test_diagnostics.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`, `test_snippet_shelf.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`, `test_workflow_runner.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`, `test_pii_guard.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py`, `test_stt.py`, `test_exporter.py`, `test_personas.py`, `test_vault.py`, `test_arena.py`, `test_prompt_library.py`) |
+| `history_lock.py` | Stops two windows from using the same chat history |
+| `tests/` | Automated tests (`test_core.py` covers core, `test_stt.py` covers voice dictation, `test_exporter.py` covers export, `test_personas.py` covers personas, `test_vault.py` covers encrypted vault, `test_arena.py` covers arena comparison) |
 
 If something must behave the same in the window and in the terminal, it belongs in `core.py`. Wording and layout stay in the file that shows them.
+| `stt.py` | Offline speech-to-text, push-to-talk controls, and real-time waveform display |
+| `exporter.py` | Exports conversations to PDF, Markdown, HTML, and JSON |
+| `personas.py` | Persona presets, persona management, and system-prompt injection |
+| `vault.py` | Encrypted chat vault, session auto-lock, backups, integrity checks, and restore |
+| `arena.py` | Side-by-side model comparison with concurrent workers and inference metrics |
+| `history_lock.py` | Prevents concurrent desktop sessions from using the same chat history |
+| `light.qss` / `dark.qss` | PySide6/Qt themes for light and dark modes |
+| `tests/` | Automated pytest coverage for core logic, Qt UI, voice, export, personas, vault, arena, history, and other features |
+| `jugnu_core.py` | Extended desktop application state and shared logic for history, settings, and local AI behavior |
+
+If something must behave the same in the desktop and terminal interfaces, it belongs in shared core modules such as `core.py`. Interface wording and layout stay in the file that presents them.
 
 ## ⚙️ Setup Instructions
 
 ### 1. Install Python
-Ensure Python 3.8+ is installed on your system.
+Ensure Python 3.9+ is installed on your system.
 
 ### 2. Install Ollama
 Download and install Ollama from [ollama.com](https://ollama.com/).
 
 ### 3. Download the AI Model
 Open your terminal and run:
-`ash
+```bash
 ollama pull llama3.2:3b
-`
+```
 
 ### 4. Install Dependencies
-`ash
-pip install requests
-`
+
+This installs the PySide6/Qt GUI and the other runtime dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
 
 ### 5. Run JUGNU
-`ash
+```bash
 python desktop_app.py
-`
+```
 
-Prefer the terminal? Run `python assistant.py` instead. It uses the same core.
+Prefer the terminal? Run `python assistant.py` instead.
 
 ---
 
@@ -164,10 +201,9 @@ python -m pytest tests/test_calculator.py -v
 python -m pytest tests/test_time_question.py -v
 ```
 
-The test suite covers calculator operations, error handling, unsupported expressions, time/date question detection, and the shared core (`core.py`: building messages, talking to Ollama, and reporting errors).
+The test suite covers calculator operations, error handling, unsupported expressions, time/date question detection, the shared core (`core.py`: building messages, talking to Ollama, and reporting errors), the PySide6 app core (`jugnu_core.py`), and desktop UI workflows. Other tests cover voice, export, personas, the encrypted vault, arena mode and additional features. `test_calculator.py` and `test_time_question.py` are examples of focused test files; `test_qt_app.py` covers the Qt application.
 
-**Note:** Running the tests does not require launching the Tkinter desktop application or starting the Ollama server.
-
+**Note:** Running the tests does not require starting the Ollama server. Qt window tests use `pytest-qt` and can run offscreen, so no visible window should open. Core application logic is also covered separately through `core.py` and `jugnu_core.py`.
 
 ## 👩‍💻 Project Admin
 
