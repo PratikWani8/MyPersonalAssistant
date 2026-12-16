@@ -15,6 +15,8 @@ from typing import Any, Sequence
 _WORD_REGEX = re.compile(r"\b\w+\b", re.UNICODE)
 _PHRASE_REGEX = re.compile(r'"([^"]+)"')
 _ROLE_REGEX = re.compile(r"\brole:(user|assistant)\b", re.IGNORECASE)
+_TAG_REGEX = re.compile(r"(?:^|\s)(?:tag:([a-zA-Z0-9_-]+)|#([a-zA-Z][a-zA-Z0-9_-]*))", re.IGNORECASE)
+_PERSONA_REGEX = re.compile(r"\bpersona:([a-zA-Z0-9_-]+)\b", re.IGNORECASE)
 
 
 def tokenize(text: str) -> list[str]:
@@ -75,6 +77,8 @@ class ParsedQuery:
     phrases: list[str] = field(default_factory=list)
     terms: list[str] = field(default_factory=list)
     role_filter: str | None = None
+    tag_filters: list[str] = field(default_factory=list)
+    persona_filter: str | None = None
 
     @classmethod
     def parse(cls, query_str: str) -> ParsedQuery:
@@ -88,7 +92,19 @@ class ParsedQuery:
         working_str = raw
         if role_match:
             role_filter = role_match.group(1).lower()
-            working_str = _ROLE_REGEX.sub("", working_str)
+            working_str = _ROLE_REGEX.sub(" ", working_str)
+
+        # Extract persona filter e.g. persona:debugger
+        persona_filter = None
+        persona_match = _PERSONA_REGEX.search(working_str)
+        if persona_match:
+            persona_filter = persona_match.group(1).lower()
+            working_str = _PERSONA_REGEX.sub(" ", working_str)
+
+        # Extract tag filters e.g. tag:python or #python
+        raw_tags = [g1 or g2 for g1, g2 in _TAG_REGEX.findall(working_str) if (g1 or g2)]
+        tag_filters = list(dict.fromkeys(t.lower() for t in raw_tags))
+        working_str = _TAG_REGEX.sub(" ", working_str)
 
         # Extract quoted phrases e.g. "binary search"
         phrases = _PHRASE_REGEX.findall(working_str)
@@ -106,6 +122,8 @@ class ParsedQuery:
             phrases=phrases,
             terms=terms,
             role_filter=role_filter,
+            tag_filters=tag_filters,
+            persona_filter=persona_filter,
         )
 
     @property
@@ -159,32 +177,7 @@ class SearchEngine:
             if not chat_id:
                 continue
             self._chat_order[chat_id] = chat_idx
-            chat_title = chat.get("title", "New Chat")
-            messages = chat.get("messages", [])
-            title_tokens = tokenize(chat_title)
-            if not messages:
-                key = (chat_id, -1)
-                self._corpus[key] = {
-                    "chat_id": chat_id,
-                    "chat_title": chat_title,
-                    "msg_idx": -1,
-                    "role": "chat",
-                    "content": chat_title,
-                    "timestamp": "",
-                }
-                for t in title_tokens:
-                    if t not in self._index:
-                        self._index[t] = {}
-                    self._index[t][key] = self._index[t].get(key, 0) + 5
-            else:
-                for msg_idx, msg in enumerate(messages):
-                    self._index_message(chat_id, chat_title, msg_idx, msg)
-                    for t in title_tokens:
-                        if t not in self._index:
-                            self._index[t] = {}
-                        self._index[t][(chat_id, msg_idx)] = (
-                            self._index[t].get((chat_id, msg_idx), 0) + 3
-                        )
+            self._populate_chat(chat)
 
     def index_chat(self, chat: dict[str, Any]) -> None:
         """Dynamically add or re-index a single chat."""
@@ -193,9 +186,16 @@ class SearchEngine:
             return
         self.remove_chat(chat_id)
         self._chat_order[chat_id] = len(self._chat_order)
+        self._populate_chat(chat)
+
+    def _populate_chat(self, chat: dict[str, Any]) -> None:
+        chat_id = chat["id"]
         chat_title = chat.get("title", "New Chat")
         messages = chat.get("messages", [])
+        tags = [t.strip().lstrip("#").lower() for t in chat.get("tags", []) if isinstance(t, str) and t.strip()]
+        persona_id = str(chat.get("persona_id", "default")).strip().lower() or "default"
         title_tokens = tokenize(chat_title)
+        tag_tokens = [tok for tag in tags for tok in tokenize(tag)]
         if not messages:
             key = (chat_id, -1)
             self._corpus[key] = {
@@ -205,20 +205,21 @@ class SearchEngine:
                 "role": "chat",
                 "content": chat_title,
                 "timestamp": "",
+                "tags": tags,
+                "persona_id": persona_id,
             }
             for t in title_tokens:
-                if t not in self._index:
-                    self._index[t] = {}
-                self._index[t][key] = self._index[t].get(key, 0) + 5
+                self._index.setdefault(t, {})[key] = self._index.get(t, {}).get(key, 0) + 5
+            for t in tag_tokens:
+                self._index.setdefault(t, {})[key] = self._index.get(t, {}).get(key, 0) + 4
         else:
             for msg_idx, msg in enumerate(messages):
-                self._index_message(chat_id, chat_title, msg_idx, msg)
+                self._index_message(chat_id, chat_title, msg_idx, msg, tags=tags, persona_id=persona_id)
+                key = (chat_id, msg_idx)
                 for t in title_tokens:
-                    if t not in self._index:
-                        self._index[t] = {}
-                    self._index[t][(chat_id, msg_idx)] = (
-                        self._index[t].get((chat_id, msg_idx), 0) + 3
-                    )
+                    self._index.setdefault(t, {})[key] = self._index.get(t, {}).get(key, 0) + 3
+                for t in tag_tokens:
+                    self._index.setdefault(t, {})[key] = self._index.get(t, {}).get(key, 0) + 2
 
     def remove_chat(self, chat_id: str) -> None:
         """Remove all indexed entries for a chat ID."""
@@ -233,7 +234,13 @@ class SearchEngine:
                 del self._index[term]
 
     def _index_message(
-        self, chat_id: str, chat_title: str, msg_idx: int, message: dict[str, Any]
+        self,
+        chat_id: str,
+        chat_title: str,
+        msg_idx: int,
+        message: dict[str, Any],
+        tags: list[str] | None = None,
+        persona_id: str = "default",
     ) -> None:
         role = message.get("role", "")
         content = message.get("content", "")
@@ -247,6 +254,8 @@ class SearchEngine:
             "role": role,
             "content": content,
             "timestamp": message.get("time", ""),
+            "tags": list(tags) if tags else [],
+            "persona_id": persona_id,
         }
         tokens = tokenize(content)
         for token in tokens:
@@ -258,7 +267,8 @@ class SearchEngine:
         """Search indexed conversations for the query string."""
         parsed = ParsedQuery.parse(query_str)
         all_query_items = parsed.phrases + parsed.terms
-        if not all_query_items and not parsed.role_filter:
+        has_metadata_filter = bool(parsed.role_filter or parsed.tag_filters or parsed.persona_filter)
+        if not all_query_items and not has_metadata_filter:
             return []
 
         # Find candidate messages
@@ -286,12 +296,18 @@ class SearchEngine:
             if not entry:
                 continue
 
-            # Role filter check
+            # Role, tag, and persona filter checks
             if parsed.role_filter and entry["role"].lower() != parsed.role_filter:
+                continue
+            entry_tags = entry.get("tags", [])
+            if parsed.tag_filters and not all(tag in entry_tags for tag in parsed.tag_filters):
+                continue
+            if parsed.persona_filter and entry.get("persona_id", "default") != parsed.persona_filter:
                 continue
 
             content = entry["content"]
-            searchable_text = f"{entry['chat_title']} {content}".lower()
+            tag_text = " ".join(entry_tags)
+            searchable_text = f"{entry['chat_title']} {tag_text} {content}".lower()
 
             # Exact phrase check
             if parsed.phrases:
@@ -306,8 +322,9 @@ class SearchEngine:
 
             # Compute relevance score
             match_count = sum(searchable_text.count(item) for item in all_query_items)
+            tag_bonus = sum(2.0 for item in all_query_items if item in entry_tags)
             recency = self._chat_order.get(entry["chat_id"], 0) * 0.05
-            score = match_count * 1.0 + recency
+            score = match_count * 1.0 + tag_bonus + recency
 
             snippet = extract_snippet(content, all_query_items)
             if not snippet or snippet == "…":
@@ -328,6 +345,14 @@ class SearchEngine:
             )
 
         results.sort(key=lambda r: r.score, reverse=True)
+        if not all_query_items and (parsed.tag_filters or parsed.persona_filter):
+            seen_chats: set[str] = set()
+            deduped: list[SearchResult] = []
+            for res in results:
+                if res.chat_id not in seen_chats:
+                    seen_chats.add(res.chat_id)
+                    deduped.append(res)
+            return deduped[:limit]
         return results[:limit]
 
     def matching_chat_ids(self, query_str: str) -> set[str]:

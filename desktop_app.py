@@ -2384,14 +2384,6 @@ class JugnuWindow(QMainWindow):
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
                     self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn, self.tree_btn]:
-                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn]:
-                    self.diagnostics_btn, self.diff_btn]:
-                    self.diagnostics_btn, self.diff_btn, self.macros_btn]:
-                    self.diagnostics_btn]:
-                    self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn]:
-                    self.workflow_btn, self.vault_btn, self.arena_btn]:
-                    self.vault_btn, self.arena_btn]:
-                    self.voice_settings_btn, self.persona_studio_btn, self.vault_btn]:
             btn.configure(bg=c["accent"], fg="white", activebackground=c["accent2"],
                           activeforeground="white", cursor="hand2")
         self.voice_btn.configure(text=self.voice_button_text())
@@ -3164,9 +3156,21 @@ class JugnuWindow(QMainWindow):
                 self.history_label.setText(self.t("search_no_matches"))
 
         for chat in chats_to_show:  # newest first or ranked by search
-            item = QListWidgetItem(core.list_title(chat.get("title", core.NEW_CHAT_TITLE)))
+            base_title = core.list_title(chat.get("title", core.NEW_CHAT_TITLE))
+            tags = chat.get("tags") or []
+            if tags:
+                tag_suffix = "  " + " ".join(f"#{t}" for t in tags[:3])
+                if len(tags) > 3:
+                    tag_suffix += f" +{len(tags) - 3}"
+                display_text = f"{base_title}{tag_suffix}"
+            else:
+                display_text = base_title
+            item = QListWidgetItem(display_text)
             item.setData(Qt.UserRole, chat["id"])
-            item.setToolTip(chat.get("title", ""))
+            tooltip = chat.get("title", "")
+            if tags:
+                tooltip += "\nTags: " + ", ".join(f"#{t}" for t in tags)
+            item.setToolTip(tooltip)
             self.history_list.addItem(item)
             if chat["id"] == self.current_id:
                 item.setSelected(True)
@@ -3213,6 +3217,7 @@ class JugnuWindow(QMainWindow):
         menu = QMenu(self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
         menu.addAction(self.t("chat_menu_export"), lambda: self.export_chat_dialog(chat_id))
+        menu.addAction(self.t("chat_menu_tags"), lambda: self.manage_chat_tags(chat_id))
         menu.addSeparator()
         menu.addAction(self.t("chat_menu_rename"), lambda: self.rename_chat(chat_id))
         menu.addAction(self.t("chat_menu_delete"), lambda: self.delete_chat(chat_id))
@@ -3290,6 +3295,31 @@ class JugnuWindow(QMainWindow):
 
     def confirm(self, title, message):
         return QMessageBox.question(self, title, message) == QMessageBox.Yes
+
+    def manage_chat_tags(self, chat_id):
+        chat = self.find_chat(chat_id)
+        if chat is None:
+            return
+        existing = ", ".join(chat.get("tags", []))
+        raw_input, ok = QInputDialog.getText(
+            self,
+            self.t("tags_dialog_title"),
+            self.t("tags_dialog_prompt"),
+            text=existing,
+        )
+        if not ok:
+            return
+        new_tags = []
+        for part in raw_input.split(","):
+            norm = core.normalize_tag(part)
+            if norm and norm not in new_tags:
+                new_tags.append(norm)
+        if new_tags:
+            chat["tags"] = new_tags
+        else:
+            chat.pop("tags", None)
+        self.save_history()
+        self.refresh_history_list()
 
     def rename_chat(self, chat_id):
         chat = self.find_chat(chat_id)
@@ -6402,13 +6432,6 @@ class JugnuWindow(QMainWindow):
         self.busy = True
         self.send_btn.configure(state="disabled")
         self.set_status("status_thinking")
-        elif chat and chat.get("id") == self.current_id and final_text:
-            self.add_bubble("assistant", final_text, timestamp=timestamp)
-            if hasattr(self, "canvas"):
-                self.canvas.yview_moveto(1.0)
-            if getattr(self, "voice_enabled", False) and not is_error:
-                if hasattr(self, "tts"):
-                    self.tts.speak(plain_text(final_text))
 
         if hasattr(self, "refresh_history_list"):
             self.refresh_history_list()
