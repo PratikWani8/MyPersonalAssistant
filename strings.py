@@ -61,7 +61,9 @@ STRINGS = {
         "welcome_prompt": "What would you like to explore today?",
         # Status line
         "status_ready": "Ready",
+        "status_connecting": "Connecting…",
         "status_offline": "Ollama offline",
+        "retry_conn_btn": "↻ Retry connection",
         "status_thinking": "Thinking…",
         "status_save_error": "Could not save history: {error}",
         # Dialogs
@@ -465,7 +467,9 @@ STRINGS = {
         "welcome_prompt": "Aaj aap kya explore karna chahenge?",
         # Status line
         "status_ready": "Taiyaar",
+        "status_connecting": "Connect ho raha hai…",
         "status_offline": "Ollama offline hai",
+        "retry_conn_btn": "↻ Dobara try karein",
         "status_thinking": "Soch raha hoon…",
         "status_save_error": "History save nahi ho payi: {error}",
         # Dialogs

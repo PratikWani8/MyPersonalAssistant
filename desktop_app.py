@@ -55,6 +55,7 @@ HISTORY_FILE = "jugnu_history.json"
 SETTINGS_FILE = "jugnu_settings.json"
 MAX_LIST_TITLE = 34    # longer chat titles are shortened with "…" in the sidebar list
 MAX_TITLE_LENGTH = 60  # longest title a user can give a chat
+OFFLINE_RECHECK_MS = 20000  # auto-recheck Ollama every 20s while offline
 # Markdown styles that indent their lines; bubbles get a few extra columns so those lines do not wrap early.
 INDENT_TAGS = ("code", "codehead", "quote") + tuple("li%d" % n for n in range(5))
 
@@ -401,6 +402,8 @@ class JugnuApp:
         self.tool_loop = None
         self.memory_store = MemoryStore()
         self.memory_win = None
+        self._warming_up = False
+        self._offline_retry_timer = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -426,6 +429,7 @@ class JugnuApp:
         self.kb_btn.configure(text=self.t("kb_btn"))
         self.tree_btn.configure(text=self.t("tree_btn"))
         self.memory_btn.configure(text=self.t("mem_btn"))
+        self.set_status("status_connecting")
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -757,6 +761,9 @@ class JugnuApp:
         self.status = tk.Label(self.header, font=("Segoe UI", 9, "bold"),
                                anchor="e", padx=18)
         self.status.pack(side="right", fill="y")
+        self.status.bind("<Button-1>", lambda _e: self._status[0] == "status_offline" and self.retry_connection())
+        self.retry_btn = Button(self.header, command=self.retry_connection,
+                                relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=4)
         self.export_btn = Button(self.header, command=self.open_export_dialog,
                                  relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=4)
         self.export_btn.pack(side="right", padx=(0, 8), pady=14)
@@ -971,6 +978,9 @@ class JugnuApp:
         self.status.configure(bg=c["accent"], fg="#D1FAE5")
         self.stop_btn.configure(bg=c["accent2"], fg="white", activebackground=c["danger"],
                                 activeforeground=c["accent2"], cursor="hand2")
+        self.retry_btn.configure(bg=c["accent2"], fg="white", activebackground=c["danger"],
+                                 activeforeground="white", cursor="hand2")
+        self._sync_connection_ui(self._status[0])
         self.export_btn.configure(bg=c["accent2"], fg="white", activebackground=c["accent"],
                                   activeforeground="white", cursor="hand2")
         self.persona_header_btn.configure(bg=c["panel"], fg=c["text"], activebackground=c["border"],
@@ -1470,6 +1480,7 @@ class JugnuApp:
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
         self.header_title.configure(text=self.t("header_title"))
+        self.retry_btn.configure(text=self.t("retry_conn_btn"))
         self.export_btn.configure(text=self.t("export_btn"))
         self.send_btn.configure(text=self.t("send_btn"))
         self.workspace_btn.configure(text=self.workspace_button_text())
@@ -4625,20 +4636,66 @@ class JugnuApp:
 
         self.bubble_items.append((bubble, txt, measure_text))
 
+    def _cancel_offline_retry(self):
+        timer = getattr(self, "_offline_retry_timer", None)
+        if timer:
+            try:
+                self.root.after_cancel(timer)
+            except tk.TclError:
+                pass
+            self._offline_retry_timer = None
+
+    def _sync_connection_ui(self, key):
+        if key not in ("status_offline", "status_connecting", "status_ready"):
+            return
+        self._cancel_offline_retry()
+        if not hasattr(self, "retry_btn"):
+            return
+        if key == "status_offline":
+            self.status.configure(fg="#FDE68A", cursor="hand2")
+            self.retry_btn.configure(state="normal")
+            if not self.retry_btn.winfo_manager():
+                self.retry_btn.pack(side="right", padx=(0, 8), pady=14)
+            self._offline_retry_timer = self.root.after(OFFLINE_RECHECK_MS, self.retry_connection)
+        elif key == "status_connecting":
+            self.status.configure(fg="#E0E7FF", cursor="")
+            self.retry_btn.configure(state="disabled")
+        else:
+            self.status.configure(fg="#D1FAE5", cursor="")
+            if self.retry_btn.winfo_manager():
+                self.retry_btn.pack_forget()
+
+    def retry_connection(self):
+        """Re-run Ollama health warm_up check without duplicate concurrent requests."""
+        if getattr(self, "_warming_up", False) is True:
+            return False
+        self._cancel_offline_retry()
+        self.set_status("status_connecting")
+        self.warm_up()
+        return True
+
     def set_status(self, key, **kwargs):
         # Store the key (not the text) so a language switch can re-translate the status line.
         self._status = (key, kwargs)
         self.status.configure(text="• " + self.t(key, **kwargs))
+        self._sync_connection_ui(key)
 
     def warm_up(self):
+        if getattr(self, "_warming_up", False) is True:
+            return
+        self._warming_up = True
+
         def task():
-            result = ollama_chat([{"role": "user", "content": "Reply with OK."}],
-                                 timeout=90, keep_alive="10m", options={"num_predict": 3})
-            # Only "cannot reach Ollama" counts as offline; any reply at all means it is running.
-            if result.error in (ERROR_CONNECTION, ERROR_TIMEOUT):
-                self.root.after(0, lambda: self.set_status("status_offline"))
-            else:
-                self.root.after(0, lambda: self.set_status("status_ready"))
+            target_key = "status_offline"
+            try:
+                result = ollama_chat([{"role": "user", "content": "Reply with OK."}],
+                                     timeout=90, keep_alive="10m", options={"num_predict": 3})
+                # Only "cannot reach Ollama" counts as offline; any reply at all means it is running.
+                target_key = "status_offline" if result.error in (ERROR_CONNECTION, ERROR_TIMEOUT) else "status_ready"
+            finally:
+                self._warming_up = False
+            self.root.after(0, lambda k=target_key: self.set_status(k))
+
         threading.Thread(target=task, daemon=True).start()
 
     def is_time_question(self, text):
