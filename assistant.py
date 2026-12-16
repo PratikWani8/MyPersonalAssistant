@@ -20,6 +20,7 @@ from snippet_shelf import SnippetShelfManager
 from web_reader import read_document
 from workspace_profiles import WorkspaceManager
 from macros import MacroManager
+from rag_engine import RAGEngine
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -75,12 +76,14 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None):
     sys_prompt = SYSTEM_PROMPT
     if workspace is not None:
         ws_notes = workspace.format_context_notes()
         if ws_notes:
             sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
+    if kb_context:
+        sys_prompt = f"{sys_prompt}\n\n{kb_context}"
     if doc_context:
         sys_prompt = f"{sys_prompt}\n\n{doc_context}"
 
@@ -133,8 +136,9 @@ def show_help():
     print("10. /workspace [name]   - List or switch workspace profile context")
     print("11. /macros             - List reusable quick-action macros")
     print("12. /macro <name> [txt] - Run a quick-action macro")
-    print("13. help                - Show available commands")
-    print("14. bye                 - Exit the assistant")
+    print("13. /kb add|search|clear- Local semantic RAG Knowledge Base")
+    print("14. help                - Show available commands")
+    print("15. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -230,13 +234,16 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str,
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
                   snippet_manager: SnippetShelfManager = None,
                   workspace_manager: WorkspaceManager = None,
-                  macro_manager: MacroManager = None):
+                  macro_manager: MacroManager = None,
+                  rag_engine: RAGEngine = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
     shelf = snippet_manager or SnippetShelfManager()
     ws_manager = workspace_manager or WorkspaceManager()
     macros_mgr = macro_manager or MacroManager()
+    kb = rag_engine or RAGEngine()
+    kb_enabled = True
     last_answer = ""
     attached_doc = None
 
@@ -295,6 +302,46 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+
+        # Knowledge Base (RAG)
+        elif command == "/kb" or command.startswith("/kb "):
+            arg = user_input[3:].strip()
+            if not arg:
+                st = kb.stats()
+                print(
+                    f"\n[Knowledge Base] enabled={'on' if kb_enabled else 'off'}, "
+                    f"files={st['files']}, chunks={st['chunks']}, "
+                    f"collections={', '.join(st['collections']) or 'none'}"
+                )
+            elif arg.lower() in ("on", "off"):
+                kb_enabled = arg.lower() == "on"
+                print(f"\n[Knowledge Base] Active KB set to: {'on' if kb_enabled else 'off'}")
+            elif arg.lower() == "clear" or arg.lower().startswith("clear "):
+                col = arg[5:].strip() or None
+                removed = kb.clear(collection=col)
+                print(f"\n[Knowledge Base] Cleared {removed} chunks.")
+            elif arg.lower().startswith("add "):
+                target_path = arg[4:].strip()
+                try:
+                    res = kb.index_path_source(target_path)
+                    print(
+                        f"\n[Knowledge Base] Indexed {res['indexed_files']} files "
+                        f"(+{res['added_chunks']} chunks, skipped {res['skipped_unchanged']}, mode={res['mode']})"
+                    )
+                except Exception as exc:
+                    print(f"\n[Knowledge Base] Error: {exc}")
+            elif arg.lower().startswith("search "):
+                query_text = arg[7:].strip()
+                res = kb.search(query_text)
+                if not res["results"]:
+                    print("\n[Knowledge Base] No matching chunks found.")
+                else:
+                    print(f"\n[Knowledge Base] Top results ({res['mode']}):")
+                    for item in res["results"]:
+                        preview = item.chunk.text.replace("\n", " ")[:90]
+                        print(f"  {item.citation_id} ({item.source_label}) [{item.score}]: {preview}...")
+            else:
+                print("\n[Knowledge Base] Usage: /kb | /kb add <path> | /kb search <query> | /kb clear | /kb <on|off>")
 
         # Quick-Action Macros
         elif command == "/macros":
@@ -392,8 +439,9 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                 continue
             print("\nAssistant: Thinking...")
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
+            kb_ctx = kb.format_context(protected) if (kb_enabled and kb.chunks) else None
             active_ws = ws_manager.get_active_profile()
-            answer = ask_ai(protected, doc_context=ctx, workspace=active_ws)
+            answer = ask_ai(protected, doc_context=ctx, workspace=active_ws, kb_context=kb_ctx)
             last_answer = answer
             print("\nAssistant:", answer)
 

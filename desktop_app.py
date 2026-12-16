@@ -44,6 +44,7 @@ from web_reader import read_document
 from workspace_profiles import WorkspaceManager
 from diff_viewer import build_diff_session
 from macros import MacroManager, shortcut_to_tk_sequence
+from rag_engine import RAGEngine
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -386,6 +387,9 @@ class JugnuApp:
         self.macro_manager = MacroManager()
         self.macros_win = None
         self._macro_bound_sequences = []
+        self.rag_engine = RAGEngine()
+        self.kb_enabled = True
+        self.kb_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -408,6 +412,7 @@ class JugnuApp:
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
         self.diff_btn.configure(text=self.t("diff_btn"))
         self.macros_btn.configure(text=self.t("macros_btn"))
+        self.kb_btn.configure(text=self.t("kb_btn"))
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -710,6 +715,9 @@ class JugnuApp:
         self.macros_btn = Button(self.sidebar, command=self.open_macros_dialog,
                                  relief="flat", pady=10)
         self.macros_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.kb_btn = Button(self.sidebar, command=self.open_kb_dialog,
+                             relief="flat", pady=10)
+        self.kb_btn.pack(fill="x", padx=12, pady=(0, 8))
         self.language_btn = Button(self.sidebar, command=self.toggle_language,
                                       relief="flat", pady=10)
         self.language_btn.pack(fill="x", padx=12, pady=(0, 8))
@@ -945,7 +953,7 @@ class JugnuApp:
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
-                    self.diagnostics_btn, self.diff_btn, self.macros_btn]:
+                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn]:
             btn.configure(bg=c["accent"], fg="white", activebackground=c["accent2"],
                           activeforeground="white", cursor="hand2")
         self.voice_btn.configure(text=self.voice_button_text())
@@ -1417,6 +1425,7 @@ class JugnuApp:
         self.diagnostics_btn.configure(text=self.t("diag_btn"))
         self.diff_btn.configure(text=self.t("diff_btn"))
         self.macros_btn.configure(text=self.t("macros_btn"))
+        self.kb_btn.configure(text=self.t("kb_btn"))
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
         self.header_title.configure(text=self.t("header_title"))
@@ -3478,6 +3487,159 @@ class JugnuApp:
         win.do_delete = do_delete
         return win
 
+    def open_kb_dialog(self):
+        """Open Local Semantic Vector Knowledge Base & RAG manager dialog."""
+        if getattr(self, "kb_win", None) and self.kb_win.winfo_exists():
+            self.kb_win.lift()
+            self.kb_win.focus_force()
+            return self.kb_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("kb_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("740x540")
+        win.transient(self.root)
+        self.kb_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(body, text=self.t("kb_collection_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        col_entry = tk.Entry(body, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        col_entry.pack(fill="x", pady=(2, 8), ipady=4)
+        col_entry.insert(0, "default")
+
+        tk.Label(body, text=self.t("kb_folder_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        row_path = tk.Frame(body, bg=c["bg"])
+        row_path.pack(fill="x", pady=(2, 8))
+        path_entry = tk.Entry(row_path, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        path_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+
+        def browse_folder():
+            folder = filedialog.askdirectory(parent=win)
+            if folder:
+                path_entry.delete(0, "end")
+                path_entry.insert(0, folder)
+
+        Button(row_path, text=self.t("kb_browse_btn"), command=browse_folder, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=4).pack(side="right")
+
+        kb_enabled_var = tk.BooleanVar(value=self.kb_enabled)
+        tk.Checkbutton(
+            body,
+            text=self.t("kb_toggle_label"),
+            variable=kb_enabled_var,
+            bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+            activebackground=c["bg"], activeforeground=c["accent"],
+            command=lambda: setattr(self, "kb_enabled", bool(kb_enabled_var.get())),
+        ).pack(anchor="w", pady=(0, 8))
+
+        st = self.rag_engine.stats()
+        init_status = f"Collections: {', '.join(st['collections']) or 'none'} | Files: {st['files']} | Chunks: {st['chunks']}"
+        status_lbl = tk.Label(body, text=init_status if st["chunks"] else self.t("kb_empty"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9), anchor="w")
+        status_lbl.pack(fill="x", pady=(0, 8))
+
+        ctrl = tk.Frame(body, bg=c["bg"])
+        ctrl.pack(fill="x", pady=(0, 10))
+
+        def finish_index(res=None, err=None):
+            if err:
+                status_lbl.configure(text=f"Error: {err}")
+                messagebox.showerror(self.t("kb_error_title"), str(err), parent=win)
+                return None
+            msg = self.t(
+                "kb_status_indexed",
+                indexed=res["indexed_files"],
+                added=res["added_chunks"],
+                skipped=res["skipped_unchanged"],
+                mode=res["mode"],
+            )
+            if win.winfo_exists():
+                status_lbl.configure(text=msg)
+            return res
+
+        def do_index(background=True):
+            target = path_entry.get().strip()
+            col = col_entry.get().strip() or "default"
+            if not target:
+                return None
+            if not background:
+                try:
+                    res = self.rag_engine.index_path_source(target, collection=col)
+                    return finish_index(res=res)
+                except Exception as exc:
+                    return finish_index(err=exc)
+
+            status_lbl.configure(text=f"Indexing {target}…")
+
+            def worker():
+                try:
+                    res = self.rag_engine.index_path_source(
+                        target,
+                        collection=col,
+                        progress_cb=lambda idx, total, fp: self.root.after(
+                            0,
+                            lambda i=idx, t=total, f=os.path.basename(fp): win.winfo_exists() and status_lbl.configure(
+                                text=f"Indexing ({i}/{t}): {f}"
+                            ),
+                        ),
+                    )
+                    self.root.after(0, lambda: finish_index(res=res))
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: finish_index(err=e))
+
+            threading.Thread(target=worker, daemon=True).start()
+            return None
+
+        def do_clear():
+            col = col_entry.get().strip() or None
+            removed = self.rag_engine.clear(collection=col)
+            status_lbl.configure(text=self.t("kb_status_cleared", count=removed))
+            output_text.configure(state="normal")
+            output_text.delete("1.0", "end")
+            output_text.configure(state="disabled")
+            return removed
+
+        Button(ctrl, text=self.t("kb_index_btn"), command=do_index, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 8))
+        Button(ctrl, text=self.t("kb_clear_btn"), command=do_clear, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left")
+
+        tk.Label(body, text=self.t("kb_search_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        srow = tk.Frame(body, bg=c["bg"])
+        srow.pack(fill="x", pady=(2, 8))
+        search_entry = tk.Entry(srow, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        search_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+
+        output_text = tk.Text(body, height=10, bg=c["panel"], fg=c["text"], relief="flat", font=("Consolas", 9))
+        output_text.pack(fill="both", expand=True)
+        output_text.configure(state="disabled")
+
+        def do_search():
+            q = search_entry.get().strip()
+            col = col_entry.get().strip() or None
+            res = self.rag_engine.search(q, collection=col)
+            output_text.configure(state="normal")
+            output_text.delete("1.0", "end")
+            if not res["results"]:
+                output_text.insert("1.0", self.t("kb_empty"))
+            else:
+                lines = [f"{r.citation_id} ({r.source_label}) [{r.score}]\n{r.chunk.text}" for r in res["results"]]
+                output_text.insert("1.0", f"[Mode: {res['mode']}]\n\n" + "\n\n---\n\n".join(lines))
+            output_text.configure(state="disabled")
+            return res
+
+        Button(srow, text=self.t("kb_search_btn"), command=do_search, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=4).pack(side="right")
+
+        win.collection_entry = col_entry
+        win.path_entry = path_entry
+        win.search_entry = search_entry
+        win.output_text = output_text
+        win.status_lbl = status_lbl
+        win.kb_enabled_var = kb_enabled_var
+        win.do_index = do_index
+        win.do_clear = do_clear
+        win.do_search = do_search
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -4133,11 +4295,16 @@ class JugnuApp:
             if ws_notes:
                 sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
         doc = getattr(self, "attached_doc", None)
+        last_user = next(
+            (m.get("content", "") for m in reversed(saved_chat.get("messages", [])) if m.get("role") == "user"),
+            "",
+        )
+        rag = getattr(self, "rag_engine", None)
+        if getattr(self, "kb_enabled", False) and rag and rag.chunks and last_user:
+            kb_ctx = rag.format_context(last_user)
+            if kb_ctx:
+                sys_prompt = f"{sys_prompt}\n\n{kb_ctx}"
         if doc and doc.chunks:
-            last_user = next(
-                (m.get("content", "") for m in reversed(saved_chat.get("messages", [])) if m.get("role") == "user"),
-                "",
-            )
             doc_ctx = doc.format_context(query=last_user)
             if doc_ctx:
                 sys_prompt = f"{sys_prompt}\n\n{doc_ctx}"

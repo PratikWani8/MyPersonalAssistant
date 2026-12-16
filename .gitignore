@@ -21,6 +21,7 @@ snippets.json
 diagnostics_benchmarks.json
 workspaces.json
 macros.json
+rag_index.json
 backups/
 
 # Environment variables / secrets

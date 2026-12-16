@@ -28,6 +28,8 @@ MODEL = "llama3.2:3b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
 OLLAMA_TAGS_URL = OLLAMA_URL.rsplit("/", 1)[0] + "/tags"
 OLLAMA_SHOW_URL = OLLAMA_URL.rsplit("/", 1)[0] + "/show"
+OLLAMA_EMBEDDINGS_URL = OLLAMA_URL.rsplit("/", 1)[0] + "/embeddings"
+DEFAULT_EMBED_MODEL = "nomic-embed-text"
 HISTORY_LIMIT = 10  # how many recent messages are sent to the model
 
 # ---------------- CLOCK ----------------
@@ -371,3 +373,39 @@ def stream_chat(messages, *, model=None, timeout=120, keep_alive=None, options=N
         yield {"error": ERROR_CONNECTION, "detail": "Cannot connect to Ollama", "done": True}
     except Exception as error:
         yield {"error": ERROR_OTHER, "detail": str(error), "done": True}
+
+
+def embed_texts(texts, model: Optional[str] = None, timeout: int = 15) -> dict:
+    """Compute local embeddings via Ollama /api/embeddings with safe fallback metadata."""
+    items = [str(t) for t in (texts or [])]
+    target_model = (model or DEFAULT_EMBED_MODEL).strip()
+    if not items:
+        return {"ok": True, "embeddings": [], "model": target_model, "fallback": False, "error": None}
+
+    vectors = []
+    try:
+        for text in items:
+            res = requests.post(
+                OLLAMA_EMBEDDINGS_URL,
+                json={"model": target_model, "prompt": text},
+                timeout=timeout,
+            )
+            res.raise_for_status()
+            data = res.json()
+            vec = data.get("embedding") if isinstance(data, dict) else None
+            if not isinstance(vec, list) or not vec:
+                return {
+                    "ok": False,
+                    "embeddings": [],
+                    "model": target_model,
+                    "fallback": True,
+                    "error": ERROR_INVALID,
+                }
+            vectors.append([float(x) for x in vec])
+        return {"ok": True, "embeddings": vectors, "model": target_model, "fallback": False, "error": None}
+    except requests.Timeout:
+        return {"ok": False, "embeddings": [], "model": target_model, "fallback": True, "error": ERROR_TIMEOUT}
+    except requests.ConnectionError:
+        return {"ok": False, "embeddings": [], "model": target_model, "fallback": True, "error": ERROR_CONNECTION}
+    except Exception as exc:
+        return {"ok": False, "embeddings": [], "model": target_model, "fallback": True, "error": str(exc)}
