@@ -22,6 +22,8 @@ from typing import Optional
 
 import requests
 
+from analytics import InferenceMetrics, parse_ollama_metrics
+
 # ---------------- CONFIGURATION ----------------
 
 MODEL = "llama3.2:3b"
@@ -221,6 +223,7 @@ class ChatResult:
     answer: str = ""
     error: Optional[str] = None  # None, or one of the ERROR_* kinds above
     detail: str = ""             # technical text for ERROR_OTHER
+    metrics: Optional[InferenceMetrics] = None
 
     @property
     def ok(self):
@@ -245,6 +248,10 @@ def build_messages(system_prompt, history, limit=HISTORY_LIMIT):
         if isinstance(imgs, list) and imgs:
             entry["images"] = [str(img) for img in imgs if img]
         messages.append(entry)
+        item = {"role": m["role"], "content": m["content"]}
+        if m.get("images"):
+            item["images"] = m["images"]
+        messages.append(item)
     return messages
 
 
@@ -262,7 +269,9 @@ def chat(messages, *, model=None, timeout=120, keep_alive=None, options=None):
     try:
         response = requests.post(OLLAMA_URL, json=payload, timeout=timeout)
         response.raise_for_status()
-        return ChatResult(answer=ollama_answer(response.json()))
+        data = response.json()
+        metrics = parse_ollama_metrics(data)
+        return ChatResult(answer=ollama_answer(data), metrics=metrics)
     except InvalidOllamaResponse:
         return ChatResult(error=ERROR_INVALID)
     except requests.Timeout:  # checked before ConnectionError: a connect timeout is both
@@ -349,6 +358,9 @@ def stream_chat(messages, *, model=None, timeout=120, keep_alive=None, options=N
       {"error": str, "detail": str, "done": True}
     """
     payload = {"model": model or MODEL, "messages": messages, "stream": True}
+def stream_chat(messages, *, timeout=180, keep_alive=None, options=None):
+    """Send `messages` to Ollama with stream=True and return the streaming response object."""
+    payload = {"model": MODEL, "messages": messages, "stream": True}
     if keep_alive is not None:
         payload["keep_alive"] = keep_alive
     if options is not None:
@@ -443,3 +455,4 @@ def detect_vision_models(timeout: int = 3) -> list[str]:
     if not info.get("reachable"):
         return []
     return [m["name"] for m in info.get("models", []) if is_vision_model(m.get("name", ""))]
+    return requests.post(OLLAMA_URL, json=payload, stream=True, timeout=timeout)

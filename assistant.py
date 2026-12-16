@@ -4,6 +4,11 @@ Only the terminal screen lives here: the greeting, the commands, and the wording
 of the messages. Everything shared with the desktop app (the model, the clock, the
 calculator and the request to Ollama) comes from core.py.
 """
+import argparse
+import json
+import os
+from pathlib import Path
+
 from core import (
     ERROR_CONNECTION,
     ERROR_INVALID,
@@ -26,6 +31,30 @@ from vision_ingest import load_image_file, resolve_vision_model
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
+from analytics import SessionAnalytics
+from context_ingest import (
+    AttachedDocument,
+    AttachmentError,
+    assemble_prompt_with_attachments,
+    ingest_file,
+)
+from export_manager import export_chat
+from models import (
+    DEFAULT_MODEL,
+    fetch_local_models,
+    format_bytes,
+    resolve_active_model,
+)
+from extensions import get_extension_manager
+from personas import get_persona, list_personas
+from rag_engine import get_knowledge_base
+from scheduler import CronEvaluator, ScheduledTask, TaskStore
+from search_engine import SearchEngine
+
+# calculate() and is_time_question() now live in core.py; they stay importable from here.
+__all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "session_analytics"]
+
+session_analytics = SessionAnalytics()
 
 # ---------------- CONFIGURATION ----------------
 
@@ -79,6 +108,12 @@ def get_date():
 # ---------------- AI CHAT ----------------
 
 def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None, history_messages=None):
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None):
+def ask_ai(user_message, doc_context=None, workspace=None):
+def ask_ai(user_message, doc_context=None):
+    sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
+    result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
     sys_prompt = SYSTEM_PROMPT
     if workspace is not None:
         ws_notes = workspace.format_context_notes()
@@ -91,6 +126,11 @@ def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, 
 
     convo = history_messages if history_messages else [{"role": "user", "content": user_message}]
     messages = build_messages(sys_prompt, convo)
+    messages = build_messages(sys_prompt, [{"role": "user", "content": user_message}])
+    if workspace is not None:
+        kwargs = {"options": {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}}
+        if workspace.default_model:
+            kwargs["model"] = workspace.default_model
     model_name = (model_override or "").strip() or (workspace.default_model if workspace is not None else "")
     if workspace is not None or model_name:
         kwargs = {}
@@ -101,8 +141,55 @@ def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, 
         result = chat(messages, **kwargs)
     else:
         result = chat(messages)
+def ask_ai(user_message, persona=None, model=None, attachments=None, images=None):
+    encoded_images = []
+    if images:
+        try:
+            from multimodal import check_vision_compatibility, process_and_encode_image
+            for img in images:
+                if isinstance(img, str) and not img.startswith("data:") and len(img) < 1024 and os.path.exists(img):
+                    b64, _ = process_and_encode_image(img)
+                    encoded_images.append(b64)
+                else:
+                    encoded_images.append(img)
+            active_model = model or getattr(core, "MODEL", "llama3.2")
+            advisory = check_vision_compatibility(active_model, has_images=True)
+            if advisory:
+                return advisory
+        except ImportError:
+            pass
+
+    if isinstance(persona, str):
+        persona = get_persona(persona)
+    system_prompt = (persona.system_prompt + "\n\n") if persona and getattr(persona, "system_prompt", None) else SYSTEM_PROMPT
+    try:
+        from memory import get_memory_store, extract_facts
+        mem_ctx = get_memory_store().build_memory_context()
+        if mem_ctx:
+            system_prompt = f"{system_prompt}\n\n{mem_ctx}\n\n"
+        for ef in extract_facts(user_message):
+            get_memory_store().add_fact(category=ef["category"], key=ef["key"], value=ef["value"])
+    except Exception:
+        pass
+    options = {"temperature": persona.temperature} if persona and hasattr(persona, "temperature") else None
+    prompt_text = (
+        assemble_prompt_with_attachments(user_message, attachments)
+        if attachments
+        else user_message
+    )
+    user_msg_dict = {"role": "user", "content": prompt_text}
+    if encoded_images:
+        user_msg_dict["images"] = encoded_images
+
+    result = chat(
+        build_messages(system_prompt, [user_msg_dict]),
+        model=model,
+        options=options,
+    )
 
     if result.ok:
+        if result.metrics:
+            session_analytics.record(result.metrics)
         return result.answer
 
     if result.error == ERROR_CONNECTION:
@@ -123,6 +210,39 @@ def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, 
     return f"An error occurred: {result.detail}"
 
 
+def _load_history():
+    try:
+        with open("jugnu_history.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+# ---------------- SHORTCUTS & PALETTE ----------------
+
+def show_shortcuts():
+    print("\n" + "=" * 55)
+    print("        JUGNU POWER-USER SHORTCUTS & PALETTE")
+    print("=" * 55)
+    print("• Navigation & Palette:")
+    print("  Ctrl+K          - Open Command Palette HUD")
+    print("  Ctrl+N          - New Conversation")
+    print("  Ctrl+Up / Down  - Switch Between Conversations")
+    print("  Esc             - Close Dialog / Cancel")
+    print("\n• Appearance & Settings:")
+    print("  Ctrl+D          - Toggle Dark / Light Theme")
+    print("  Ctrl+L          - Switch Language (English / Hinglish)")
+    print("  Ctrl+Shift+S    - Toggle Voice Speech Output")
+    print("  Ctrl+,          - Open Voice Settings Dialog")
+    print("\n• Chat & Help:")
+    print("  Enter           - Send Message")
+    print("  Shift+Enter     - Insert Newline")
+    print("  F1 or Ctrl+/    - Shortcuts Cheat Sheet")
+    print("  Ctrl+Q          - Quit Application")
+    print("=" * 55)
+
+
 # ---------------- HELP ----------------
 
 def show_help():
@@ -137,6 +257,11 @@ def show_help():
     print("8. /snippet save [text] - Bookmark snippet or last answer")
     print("9. /read <path|url>     - Load HTML docs/URL for citation Q&A (/read clear to reset)")
     print("10. /workspace [name]   - List or switch workspace profile context")
+    print("11. help                - Show available commands")
+    print("12. bye                 - Exit the assistant")
+    print("10. help      - Show available commands")
+    print("11. bye       - Exit the assistant")
+    print("10. /workspace [name]   - List or switch workspace profile context")
     print("11. /macros             - List reusable quick-action macros")
     print("12. /macro <name> [txt] - Run a quick-action macro")
     print("13. /kb add|search|clear- Local semantic RAG Knowledge Base")
@@ -146,6 +271,27 @@ def show_help():
     print("17. /image <path|clear> - Attach image for offline vision Q&A")
     print("18. help                - Show available commands")
     print("19. bye                 - Exit the assistant")
+    print("17. help                - Show available commands")
+    print("18. bye                 - Exit the assistant")
+    print("14. help                - Show available commands")
+    print("15. bye                 - Exit the assistant")
+    print("13. help                - Show available commands")
+    print("14. bye                 - Exit the assistant")
+    print("9. help       - Show available commands")
+    print("10. bye       - Exit the assistant")
+    print("7. help       - Show available commands")
+    print("8. bye        - Exit the assistant")
+    print("6. help       - Show available commands")
+    print("7. bye        - Exit the assistant")
+    print("1. time                  - Show current time")
+    print("2. date                  - Show today's date")
+    print("3. calculate <expr>      - Calculate a mathematical expression")
+    print("16. /stats               - Show session inference performance analytics")
+    print("17. /memory              - View and manage persistent user memory facts")
+    print("18. /todo, /scratch, /digest - Local offline extensions & slash commands")
+    print("19. /rag                 - Local knowledge base RAG index & search")
+    print("18. help                 - Show available commands")
+    print("19. bye                  - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -195,6 +341,7 @@ def list_prompts(manager: PromptLibraryManager, query: str = ""):
 
 def use_prompt_template(manager: PromptLibraryManager, identifier: str,
                         guard: PIIGuard = None):
+def use_prompt_template(manager: PromptLibraryManager, identifier: str):
     """Interactively fill template variables and submit rendered prompt to Ollama."""
     if not identifier.strip():
         print("\nAssistant: Usage: /use <template_name>")
@@ -240,6 +387,7 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str,
 
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
                   snippet_manager: SnippetShelfManager = None,
+                  workspace_manager: WorkspaceManager = None):
                   workspace_manager: WorkspaceManager = None,
                   macro_manager: MacroManager = None,
                   rag_engine: RAGEngine = None,
@@ -256,9 +404,34 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     last_answer = ""
     attached_doc = None
     pending_image = None
+def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None):
+    greet()
+    manager = prompt_manager or PromptLibraryManager()
+    guard = pii_guard or PIIGuard()
+def run_assistant(prompt_manager: PromptLibraryManager = None):
+    greet()
+    manager = prompt_manager or PromptLibraryManager()
+def run_assistant(model=None, persona_name="default", initial_files=None):
+    active_persona = get_persona(persona_name)
+    active_model = resolve_active_model(model or DEFAULT_MODEL)
+    active_attachments: list[AttachedDocument] = []
+    if initial_files:
+        for file_path in initial_files:
+            try:
+                doc = ingest_file(file_path)
+                active_attachments.append(doc)
+                print(f"[Attached: {doc.filename} ({doc.formatted_size})]")
+            except AttachmentError as err:
+                print(f"[Attachment error: {err}]")
+    greet()
+    if active_persona and active_persona.id != "default":
+        print(f"Active Persona: {active_persona.display_label} (temp: {active_persona.temperature})")
 
     while True:
-        user_input = input("\nYou: ").strip()
+        model_part = f" ({active_model})" if active_model != DEFAULT_MODEL else ""
+        attach_part = f" [{len(active_attachments)} attached]" if active_attachments else ""
+        prompt_prefix = f"\nYou{model_part}{attach_part}: "
+        user_input = input(prompt_prefix).strip()
 
         if not user_input:
             continue
@@ -312,6 +485,32 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+            use_prompt_template(manager, user_input[4:].strip())
+        # Personas list
+        elif command in ["personas", "/personas"]:
+            print("\nAvailable Personas:")
+            for p in list_personas():
+                curr = " (Active)" if p.id == active_persona.id else ""
+                print(f"- {p.display_label} [{p.id}] (temp: {p.temperature}){curr}")
+                print(f"  {p.description}")
+
+        # Persona switch
+        elif command.startswith("persona ") or command.startswith("/persona "):
+            parts = user_input.split(maxsplit=1)
+            target = parts[1].strip() if len(parts) > 1 else ""
+            if not target:
+                print("\nAssistant: Please specify a persona name or ID, e.g. persona code")
+            else:
+                active_persona = get_persona(target)
+                print(f"\nAssistant: Switched persona to {active_persona.display_label} (temp: {active_persona.temperature})")
+
+        elif command in ["persona", "/persona"]:
+            print(f"\nAssistant: Current persona is {active_persona.display_label} (temp: {active_persona.temperature})")
+            print(f"Description: {active_persona.description}")
+
+        # Shortcuts / Palette
+        elif command in ["/shortcuts", "/palette", "shortcuts", "palette"]:
+            show_shortcuts()
 
         # Vision / Multimodal Image Attachment
         elif command == "/image" or command.startswith("/image "):
@@ -496,6 +695,312 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             expression = user_input[10:].strip()
             print("\nAssistant:", calculate(expression))
 
+        # List models
+        elif command in ["/models", "models"]:
+            print("\nAssistant: Fetching installed Ollama models...")
+            models_list = fetch_local_models()
+            if not models_list:
+                print("No installed models found or Ollama is offline.")
+            else:
+                print(f"\nInstalled Models (Active: {active_model}):")
+                for m in models_list:
+                    star = "* " if m.name == active_model else "  "
+                    print(f" {star}{m.display_name}")
+
+        # Switch model
+        elif command.startswith("/model ") or command.startswith("model ") or command.startswith("/switch "):
+            parts = user_input.split(maxsplit=1)
+            new_model = parts[1].strip() if len(parts) > 1 else ""
+            if new_model:
+                active_model = new_model
+                print(f"\nAssistant: Switched active model to '{active_model}'.")
+            else:
+                print(f"\nAssistant: Current active model is '{active_model}'.")
+
+        # Attach local file
+        elif command.startswith("/attach ") or command.startswith("/file "):
+            parts = user_input.split(maxsplit=1)
+            target = parts[1].strip() if len(parts) > 1 else ""
+            if not target:
+                print("\nAssistant: Please provide a file path, e.g. /attach path/to/file.py")
+            else:
+                try:
+                    doc = ingest_file(target)
+                    active_attachments.append(doc)
+                    print(f"\nAssistant: Attached '{doc.filename}' ({doc.formatted_size}, {doc.language}).")
+                except AttachmentError as err:
+                    print(f"\nAssistant: Could not attach file: {err}")
+
+        # List attached files
+        elif command in ["/files", "/attachments"]:
+            if not active_attachments:
+                print("\nAssistant: No files attached.")
+            else:
+                print("\nAttached files:")
+                for idx, doc in enumerate(active_attachments, 1):
+                    trunc = " (truncated)" if doc.is_truncated else ""
+                    print(f"{idx}. {doc.filename} ({doc.formatted_size}, {doc.language}){trunc}")
+
+        # Detach all attachments
+        elif command in ["/detach", "/clear-attachments"]:
+            count = len(active_attachments)
+            active_attachments.clear()
+            print(f"\nAssistant: Cleared {count} attached file(s).")
+
+        # Search conversations
+        elif command.startswith("/search"):
+            query = user_input[7:].strip()
+            if not query:
+                print("\nAssistant: Please provide a search query, e.g. /search quicksort")
+            else:
+                history = _load_history()
+                engine = SearchEngine(history)
+                results = engine.search(query, limit=10)
+                if not results:
+                    print(f"\nAssistant: No matches found for '{query}'.")
+                else:
+                    print(f"\nAssistant: Found {len(results)} match(es) for '{query}':")
+                    for idx, res in enumerate(results, 1):
+                        role_tag = "User" if res.role == "user" else "JUGNU"
+                        time_str = f" ({res.timestamp})" if res.timestamp else ""
+                        print(f"{idx}. [{res.chat_title}]{time_str} {role_tag}: {res.snippet}")
+
+        # Export chat
+        elif command.startswith("/export"):
+            parts = user_input.split()
+            history = _load_history()
+            if not history:
+                print("\nAssistant: No conversation history found to export.")
+            else:
+                fmt = "md"
+                target_chat = history[-1]
+                if len(parts) == 2:
+                    fmt = parts[1].lower().lstrip(".")
+                elif len(parts) >= 3:
+                    cid = parts[1]
+                    fmt = parts[2].lower().lstrip(".")
+                    matched = next((c for c in history if c.get("id") == cid), None)
+                    if matched:
+                        target_chat = matched
+                    else:
+                        print(f"\nAssistant: Chat ID '{cid}' not found. Using most recent chat.")
+
+                raw_title = target_chat.get("title", "chat")
+                safe_title = "".join(c if c.isalnum() else "_" for c in raw_title).strip("_") or "chat"
+                filename = f"jugnu_export_{safe_title}.{fmt}"
+                try:
+                    export_chat(target_chat, fmt, output_path=filename)
+                    print(f"\nAssistant: Successfully exported '{target_chat.get('title')}' to '{filename}'.")
+                except Exception as err:
+                    print(f"\nAssistant: Export error: {err}")
+
+        # List saved chats
+        elif command in ["/chats", "/history"]:
+            history = _load_history()
+            if not history:
+                print("\nAssistant: No saved chats.")
+            else:
+                print(f"\nSaved Chats ({len(history)}):")
+                for idx, c in enumerate(history, 1):
+                    msg_count = len(c.get("messages", []))
+                    print(f"{idx}. [{c.get('id')[:8]}] {c.get('title', 'New Chat')} ({msg_count} messages)")
+
+        # Schedule / Automation commands
+        elif command.startswith("/schedule") or command.startswith("/cron") or command.startswith("schedule"):
+            store = TaskStore()
+            args_str = user_input.split(maxsplit=1)[1].strip() if len(user_input.split(maxsplit=1)) > 1 else ""
+            subparts = args_str.split(maxsplit=1)
+            subcmd = subparts[0].lower() if subparts else "list"
+
+            if subcmd in ["list", ""]:
+                tasks = store.all()
+                if not tasks:
+                    print("\nAssistant: No scheduled automation tasks found. Use '/schedule add' to create one.")
+                else:
+                    print(f"\nScheduled Tasks ({len(tasks)}):")
+                    for idx, t in enumerate(tasks, 1):
+                        status_mark = "● Active" if t.enabled else "⏸ Paused"
+                        print(f"{idx}. [{t.id}] {t.title} ({status_mark})")
+                        print(f"   Schedule: {t.cron_expression} (Next: {t.next_run or 'N/A'})")
+                        print(f"   Prompt:   {t.prompt[:80]}{'…' if len(t.prompt) > 80 else ''}")
+            elif subcmd == "add":
+                rem = subparts[1] if len(subparts) > 1 else ""
+                import shlex
+                try:
+                    tokens = shlex.split(rem)
+                except Exception:
+                    tokens = rem.split()
+                if len(tokens) < 2:
+                    print("\nAssistant: Usage: /schedule add \"<cron>\" \"<prompt>\" [--name \"<title>\"]")
+                else:
+                    cron_exp = tokens[0]
+                    prompt_text = tokens[1]
+                    title_text = "Scheduled Task"
+                    if "--name" in tokens:
+                        n_idx = tokens.index("--name")
+                        if n_idx + 1 < len(tokens):
+                            title_text = tokens[n_idx + 1]
+                    try:
+                        t = store.add(title=title_text, cron_expression=cron_exp, prompt=prompt_text, persona=active_persona.id)
+                        print(f"\nAssistant: Successfully scheduled task [{t.id}] '{t.title}' for '{t.cron_expression}'.")
+                    except Exception as e:
+                        print(f"\nAssistant: Error scheduling task: {e}")
+            elif subcmd == "run":
+                target_id = subparts[1].strip() if len(subparts) > 1 else ""
+                task = store.get(target_id)
+                if not task:
+                    all_tasks = store.all()
+                    try:
+                        idx = int(target_id) - 1
+                        if 0 <= idx < len(all_tasks):
+                            task = all_tasks[idx]
+                    except ValueError:
+                        pass
+                if not task:
+                    print(f"\nAssistant: Task '{target_id}' not found.")
+                else:
+                    print(f"\nAssistant: Executing scheduled task [{task.id}] '{task.title}'...")
+                    answer = ask_ai(task.prompt, persona=task.persona)
+                    print(f"\nResult:\n{answer}")
+                    now_str = local_now().isoformat()
+                    store.update(task.id, last_status="success", last_output=answer[:160], last_run=now_str)
+            elif subcmd == "toggle":
+                target_id = subparts[1].strip() if len(subparts) > 1 else ""
+                task = store.get(target_id)
+                if not task:
+                    all_tasks = store.all()
+                    try:
+                        idx = int(target_id) - 1
+                        if 0 <= idx < len(all_tasks):
+                            task = all_tasks[idx]
+                    except ValueError:
+                        pass
+                if not task:
+                    print(f"\nAssistant: Task '{target_id}' not found.")
+                else:
+                    t = store.toggle(task.id)
+                    state = "enabled" if t.enabled else "disabled"
+                    print(f"\nAssistant: Task '{t.title}' is now {state}.")
+            elif subcmd == "delete":
+                target_id = subparts[1].strip() if len(subparts) > 1 else ""
+                task = store.get(target_id)
+                if not task:
+                    all_tasks = store.all()
+                    try:
+                        idx = int(target_id) - 1
+                        if 0 <= idx < len(all_tasks):
+                            task = all_tasks[idx]
+                    except ValueError:
+                        pass
+                if not task:
+                    print(f"\nAssistant: Task '{target_id}' not found.")
+                else:
+                    store.delete(task.id)
+                    print(f"\nAssistant: Deleted scheduled task [{task.id}] '{task.title}'.")
+            else:
+                print(f"\nAssistant: Unknown schedule action '{subcmd}'. Available: list, add, run, toggle, delete.")
+
+        # Performance analytics
+        elif command in ["/stats", "/analytics", "/metrics"]:
+            print(f"\nAssistant: {session_analytics.summary()}")
+
+        # Memory commands
+        elif command.startswith("/memory") or command.startswith("/remember") or command.startswith("/forget"):
+            from memory import get_memory_store, extract_facts
+            mem_store = get_memory_store()
+            if command == "/memory":
+                facts = mem_store.get_all_facts()
+                if not facts:
+                    print("\nAssistant: No memory facts stored. Use '/remember <fact>' to add one.")
+                else:
+                    status_text = "ENABLED" if mem_store.is_enabled() else "DISABLED"
+                    print(f"\nUser Memory ({len(facts)} facts, System: {status_text}):")
+                    for idx, f in enumerate(facts, 1):
+                        st = "●" if f.enabled else "○"
+                        print(f"{idx}. {st} [{f.category}] {f.key}: {f.value} (ID: {f.id})")
+            elif command.startswith("/remember"):
+                rem_text = user_input.split(maxsplit=1)[1].strip() if len(user_input.split(maxsplit=1)) > 1 else ""
+                if not rem_text:
+                    print("\nAssistant: Usage: /remember <fact or preference>")
+                else:
+                    extracted = extract_facts(rem_text)
+                    if extracted:
+                        cat = extracted[0]["category"]
+                        k = extracted[0]["key"]
+                        v = extracted[0]["value"]
+                    else:
+                        cat = "custom"
+                        k = "User Note"
+                        v = rem_text
+                    new_fact = mem_store.add_fact(category=cat, key=k, value=v)
+                    print(f"\nAssistant: Remembered [{new_fact.category}] '{new_fact.key}: {new_fact.value}'.")
+            elif command == "/forget-all":
+                mem_store.clear_all()
+                print("\nAssistant: Cleared all persistent user memory.")
+            elif command.startswith("/forget"):
+                query = user_input.split(maxsplit=1)[1].strip() if len(user_input.split(maxsplit=1)) > 1 else ""
+                if not query:
+                    print("\nAssistant: Usage: /forget <fact_id or search_query>")
+                else:
+                    matched = mem_store.search_facts(query)
+                    if not matched:
+                        print(f"\nAssistant: No memory fact matching '{query}' found.")
+                    else:
+                        deleted = mem_store.delete_fact(matched[0].id)
+                        print(f"\nAssistant: Forgot '{matched[0].key}: {matched[0].value}'.")
+
+        # Local offline extensions and slash commands (e.g. /todo, /scratch, /digest)
+        elif get_extension_manager().is_slash_command(user_input):
+            reply = get_extension_manager().handle_command(user_input, context={"messages": []})
+            if reply is not None:
+                print(f"\nAssistant:\n{reply}")
+
+        # RAG / Local Knowledge Base commands
+        elif command.startswith("/rag") or command.startswith("rag"):
+            kb = get_knowledge_base()
+            args_str = user_input.split(maxsplit=1)[1].strip() if len(user_input.split(maxsplit=1)) > 1 else ""
+            subparts = args_str.split(maxsplit=1)
+            subcmd = subparts[0].lower() if subparts else "status"
+            subarg = subparts[1].strip() if len(subparts) > 1 else ""
+
+            if subcmd in ["status", ""]:
+                print(f"\nKnowledge Base Status:")
+                print(f"• Indexed Documents: {len(kb.indexed_files)}")
+                print(f"• Total Chunks:     {len(kb.chunks)}")
+                if kb.indexed_files:
+                    print("  Files:")
+                    for f in sorted(kb.indexed_files):
+                        print(f"   - {f}")
+            elif subcmd == "index":
+                if not subarg:
+                    print("\nAssistant: Usage: /rag index <folder_or_file_path>")
+                elif os.path.isdir(subarg):
+                    cnt = kb.add_directory(subarg, recursive=True)
+                    print(f"\nAssistant: Successfully indexed directory '{subarg}' ({cnt} chunks).")
+                elif os.path.isfile(subarg):
+                    cnt = kb.add_file(subarg)
+                    print(f"\nAssistant: Successfully indexed file '{subarg}' ({cnt} chunks).")
+                else:
+                    print(f"\nAssistant: Path '{subarg}' does not exist.")
+            elif subcmd == "search":
+                if not subarg:
+                    print("\nAssistant: Usage: /rag search <query>")
+                else:
+                    matches = kb.query(subarg, top_k=3)
+                    if not matches:
+                        print(f"\nAssistant: No relevant chunks found for '{subarg}'.")
+                    else:
+                        print(f"\nSearch results for '{subarg}':")
+                        for idx, m in enumerate(matches, 1):
+                            c = m["chunk"]
+                            print(f"{idx}. {c.doc_name} (RRF: {m['rrf_score']:.4f})")
+                            print(f"   {c.text[:120]}...\n")
+            elif subcmd == "clear":
+                kb.clear()
+                print("\nAssistant: Knowledge base index cleared.")
+            else:
+                print(f"\nAssistant: Unknown RAG action '{subcmd}'. Available: status, index, search, clear.")
+
         # General AI question
         else:
             protected = apply_cli_privacy_guard(guard, user_input)
@@ -506,6 +1011,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             tree.append_message("user", protected, images=img_list)
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
             kb_ctx = kb.format_context(protected) if (kb_enabled and kb.chunks) else None
+            answer = ask_ai(protected, doc_context=ctx)
             active_ws = ws_manager.get_active_profile()
             vision_override = None
             if img_list:
@@ -526,9 +1032,35 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             tree.append_message("assistant", answer)
             last_answer = answer
             print("\nAssistant:", answer)
+            print(f"\nAssistant: Thinking ({active_model})...", flush=True)
+            system_prompt = (active_persona.system_prompt + "\n\n") if active_persona and getattr(active_persona, "system_prompt", None) else SYSTEM_PROMPT
+            options = {"temperature": active_persona.temperature} if active_persona and hasattr(active_persona, "temperature") else None
+            user_content = assemble_prompt_with_attachments(user_input, active_attachments) if active_attachments else user_input
+            result = chat(build_messages(system_prompt, [{"role": "user", "content": user_content}]), model=active_model, options=options)
+            if result.ok:
+                if result.metrics:
+                    session_analytics.record(result.metrics)
+                print("\nAssistant:", result.answer)
+                if result.metrics and result.metrics.tps > 0:
+                    print(f"[{result.metrics.short_badge}]")
+            elif result.error == ERROR_CONNECTION:
+                print("I cannot connect to Ollama. Please make sure Ollama is running.")
+            elif result.error == ERROR_TIMEOUT:
+                print("The AI is taking too long to respond. Please try again.")
+            elif result.error == ERROR_INVALID:
+                print("An error occurred: Ollama returned an invalid response.")
+            else:
+                print(f"An error occurred: {result.detail}")
+            active_attachments.clear()
 
 
 # ---------------- START ----------------
 
 if __name__ == "__main__":
-    run_assistant()
+    import argparse
+    parser = argparse.ArgumentParser(description="JUGNU Terminal Assistant")
+    parser.add_argument("--model", type=str, default=None, help="Ollama model to use")
+    parser.add_argument("--persona", default="default", help="Initial persona (default, code, creative, tutor, concise)")
+    parser.add_argument("--file", "-f", action="append", help="Path to local file to attach")
+    args, _ = parser.parse_known_args()
+    run_assistant(model=args.model, persona_name=args.persona, initial_files=args.file)
