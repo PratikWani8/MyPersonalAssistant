@@ -22,6 +22,7 @@ from workspace_profiles import WorkspaceManager
 from macros import MacroManager
 from rag_engine import RAGEngine
 from chat_tree import ChatTree
+from vision_ingest import load_image_file, resolve_vision_model
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -142,8 +143,9 @@ def show_help():
     print("14. /fork [id]          - Fork conversation from message or active turn")
     print("15. /branches           - Inspect conversation tree branches")
     print("16. /checkout <id>      - Switch active branch node")
-    print("17. help                - Show available commands")
-    print("18. bye                 - Exit the assistant")
+    print("17. /image <path|clear> - Attach image for offline vision Q&A")
+    print("18. help                - Show available commands")
+    print("19. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -253,6 +255,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     kb_enabled = True
     last_answer = ""
     attached_doc = None
+    pending_image = None
 
     while True:
         user_input = input("\nYou: ").strip()
@@ -309,6 +312,25 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+
+        # Vision / Multimodal Image Attachment
+        elif command == "/image" or command.startswith("/image "):
+            arg = user_input[6:].strip()
+            if not arg:
+                print("\n[Vision] Usage: /image <path_to_png_jpg_webp> (or '/image clear')")
+            elif arg.lower() == "clear":
+                pending_image = None
+                print("\n[Vision] Cleared attached image.")
+            else:
+                try:
+                    pending_image = load_image_file(arg)
+                    kb_size = max(1, pending_image.byte_size // 1024)
+                    print(f"\n[Vision] Attached '{pending_image.filename}' ({pending_image.mime_type}, {kb_size} KB)")
+                    route = resolve_vision_model(ws_manager.get_active_profile().default_model)
+                    if route.get("warning"):
+                        print(f"[Vision] Notice: {route['warning']}")
+                except Exception as exc:
+                    print(f"\n[Vision] Error: {exc}")
 
         # Conversation Branching
         elif command == "/branches":
@@ -480,17 +502,27 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             if protected is None:
                 continue
             print("\nAssistant: Thinking...")
-            tree.append_message("user", protected)
+            img_list = [pending_image.base64_data] if pending_image else None
+            tree.append_message("user", protected, images=img_list)
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
             kb_ctx = kb.format_context(protected) if (kb_enabled and kb.chunks) else None
             active_ws = ws_manager.get_active_profile()
+            vision_override = None
+            if img_list:
+                route = resolve_vision_model(active_ws.default_model)
+                if route.get("ok"):
+                    vision_override = route["model"]
+                elif route.get("warning"):
+                    print(f"[Vision] Warning: {route['warning']}")
             answer = ask_ai(
                 protected,
                 doc_context=ctx,
                 workspace=active_ws,
+                model_override=vision_override,
                 kb_context=kb_ctx,
                 history_messages=tree.active_messages(),
             )
+            pending_image = None
             tree.append_message("assistant", answer)
             last_answer = answer
             print("\nAssistant:", answer)

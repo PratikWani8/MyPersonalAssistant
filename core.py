@@ -239,7 +239,12 @@ def build_messages(system_prompt, history, limit=HISTORY_LIMIT):
         if not (m["role"] == "assistant" and m.get("is_error") is True)
     ][-limit:]
     messages = [{"role": "system", "content": system_prompt}]
-    messages.extend({"role": m["role"], "content": m["content"]} for m in recent)
+    for m in recent:
+        entry = {"role": m["role"], "content": m["content"]}
+        imgs = m.get("images")
+        if isinstance(imgs, list) and imgs:
+            entry["images"] = [str(img) for img in imgs if img]
+        messages.append(entry)
     return messages
 
 
@@ -409,3 +414,32 @@ def embed_texts(texts, model: Optional[str] = None, timeout: int = 15) -> dict:
         return {"ok": False, "embeddings": [], "model": target_model, "fallback": True, "error": ERROR_CONNECTION}
     except Exception as exc:
         return {"ok": False, "embeddings": [], "model": target_model, "fallback": True, "error": str(exc)}
+
+
+VISION_MODEL_PATTERNS = (
+    "llava",
+    "llama3.2-vision",
+    "moondream",
+    "bakllava",
+    "minicpm-v",
+    "qwen2.5vl",
+    "qwen2-vl",
+    "gemma3",
+    "vision",
+)
+
+
+def is_vision_model(model_name: str) -> bool:
+    """Return True if the model identifier matches known Ollama vision models."""
+    low = (model_name or "").strip().lower()
+    if not low:
+        return False
+    return any(pat in low for pat in VISION_MODEL_PATTERNS)
+
+
+def detect_vision_models(timeout: int = 3) -> list[str]:
+    """Return installed local Ollama models capable of vision / image understanding."""
+    info = inspect_ollama_models(timeout=timeout)
+    if not info.get("reachable"):
+        return []
+    return [m["name"] for m in info.get("models", []) if is_vision_model(m.get("name", ""))]
