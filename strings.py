@@ -366,6 +366,15 @@ STRINGS = {
         "kb_status_cleared": "Cleared Knowledge Base ({count} chunks removed).",
         "kb_empty": "No indexed chunks yet. Index a folder to enable RAG citations.",
         "kb_error_title": "Knowledge Base Error",
+        # Conversation Tree Branching
+        "tree_btn": "🌳  Branches",
+        "tree_title": "Conversation Tree Explorer",
+        "tree_fork_btn": "⑂ Fork",
+        "tree_edit_fork_btn": "✎ Edit & Fork",
+        "tree_checkout_btn": "Switch Branch",
+        "tree_fork_done_status": "Branched from message — send your next prompt.",
+        "tree_edit_prompt_title": "Edit Prompt & Create Branch",
+        "tree_switched_status": "Switched active branch.",
         # Search and Export
         "search_placeholder": "🔍 Search chats... (Ctrl+F)",
         "search_matches_count": "{count} found",
@@ -865,6 +874,15 @@ STRINGS = {
         "kb_status_cleared": "Knowledge Base clear ho gaya ({count} chunks hate).",
         "kb_empty": "Abhi koi chunks indexed nahi hain. RAG citations ke liye folder index karein.",
         "kb_error_title": "Knowledge Base Error",
+        # Conversation Tree Branching
+        "tree_btn": "🌳  Branches",
+        "tree_title": "Conversation Tree Explorer",
+        "tree_fork_btn": "⑂ Fork",
+        "tree_edit_fork_btn": "✎ Edit & Fork",
+        "tree_checkout_btn": "Branch Chunein",
+        "tree_fork_done_status": "Message se naya branch bana — agla prompt bhejein.",
+        "tree_edit_prompt_title": "Prompt Edit Karein & Branch Banayein",
+        "tree_switched_status": "Active branch badal gaya.",
         # Search and Export
         "search_placeholder": "🔍 Chats dhoondein... (Ctrl+F)",
         "search_matches_count": "{count} mile",

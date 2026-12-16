@@ -26,6 +26,7 @@ from web_reader import read_document
 from workspace_profiles import WorkspaceManager
 from macros import MacroManager
 from rag_engine import RAGEngine
+from chat_tree import ChatTree
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -105,6 +106,7 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None, history_messages=None):
 def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None):
 def ask_ai(user_message, doc_context=None, workspace=None):
 def ask_ai(user_message, doc_context=None):
@@ -121,6 +123,8 @@ def ask_ai(user_message, doc_context=None, workspace=None, model_override=None):
     if doc_context:
         sys_prompt = f"{sys_prompt}\n\n{doc_context}"
 
+    convo = history_messages if history_messages else [{"role": "user", "content": user_message}]
+    messages = build_messages(sys_prompt, convo)
     messages = build_messages(sys_prompt, [{"role": "user", "content": user_message}])
     if workspace is not None:
         kwargs = {"options": {"temperature": workspace.temperature, "num_ctx": workspace.num_ctx}}
@@ -260,6 +264,11 @@ def show_help():
     print("11. /macros             - List reusable quick-action macros")
     print("12. /macro <name> [txt] - Run a quick-action macro")
     print("13. /kb add|search|clear- Local semantic RAG Knowledge Base")
+    print("14. /fork [id]          - Fork conversation from message or active turn")
+    print("15. /branches           - Inspect conversation tree branches")
+    print("16. /checkout <id>      - Switch active branch node")
+    print("17. help                - Show available commands")
+    print("18. bye                 - Exit the assistant")
     print("14. help                - Show available commands")
     print("15. bye                 - Exit the assistant")
     print("13. help                - Show available commands")
@@ -377,7 +386,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   workspace_manager: WorkspaceManager = None):
                   workspace_manager: WorkspaceManager = None,
                   macro_manager: MacroManager = None,
-                  rag_engine: RAGEngine = None):
+                  rag_engine: RAGEngine = None,
+                  chat_tree: ChatTree = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
@@ -385,6 +395,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     ws_manager = workspace_manager or WorkspaceManager()
     macros_mgr = macro_manager or MacroManager()
     kb = rag_engine or RAGEngine()
+    tree = chat_tree or ChatTree()
     kb_enabled = True
     last_answer = ""
     attached_doc = None
@@ -495,6 +506,41 @@ def run_assistant(model=None, persona_name="default", initial_files=None):
         # Shortcuts / Palette
         elif command in ["/shortcuts", "/palette", "shortcuts", "palette"]:
             show_shortcuts()
+
+        # Conversation Branching
+        elif command == "/branches":
+            items = tree.list_branches()
+            if not items:
+                print("\n[Branches] Conversation tree is empty.")
+            else:
+                print("\nConversation Branches:")
+                for item in items:
+                    indent = "  " * item["depth"]
+                    mark = "*" if item["active"] else " "
+                    sib = f" ({item['sibling']})" if item["has_siblings"] else ""
+                    print(f"  {mark} {indent}[{item['id']}] {item['role']}{sib}: {item['preview']}")
+
+        elif command == "/fork" or command.startswith("/fork "):
+            target = user_input[5:].strip() or tree.active_leaf_id()
+            if not target:
+                print("\n[Branches] Nothing to fork yet.")
+            else:
+                try:
+                    node = tree.fork_at(target)
+                    print(f"\n[Branches] Forked after [{node.id}] ({node.role}). Next prompt creates a new branch.")
+                except KeyError:
+                    print(f"\n[Branches] Node '{target}' not found.")
+
+        elif command == "/checkout" or command.startswith("/checkout "):
+            target = user_input[9:].strip()
+            if not target:
+                print("\n[Branches] Usage: /checkout <node_id>")
+            else:
+                try:
+                    path = tree.checkout(target)
+                    print(f"\n[Branches] Checked out [{target}] (active path depth={len(path)}).")
+                except KeyError:
+                    print(f"\n[Branches] Node '{target}' not found.")
 
         # Knowledge Base (RAG)
         elif command == "/kb" or command.startswith("/kb "):
@@ -937,11 +983,19 @@ def run_assistant(model=None, persona_name="default", initial_files=None):
             if protected is None:
                 continue
             print("\nAssistant: Thinking...")
+            tree.append_message("user", protected)
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
             kb_ctx = kb.format_context(protected) if (kb_enabled and kb.chunks) else None
             answer = ask_ai(protected, doc_context=ctx)
             active_ws = ws_manager.get_active_profile()
-            answer = ask_ai(protected, doc_context=ctx, workspace=active_ws, kb_context=kb_ctx)
+            answer = ask_ai(
+                protected,
+                doc_context=ctx,
+                workspace=active_ws,
+                kb_context=kb_ctx,
+                history_messages=tree.active_messages(),
+            )
+            tree.append_message("assistant", answer)
             last_answer = answer
             print("\nAssistant:", answer)
             print(f"\nAssistant: Thinking ({active_model})...", flush=True)
