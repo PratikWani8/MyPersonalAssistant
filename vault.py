@@ -19,6 +19,8 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from chat_tree import migrate_chats
+
 
 VAULT_MAGIC = b"JUGNU_VAULT_V1"
 VAULT_FILE = "jugnu_history.enc"
@@ -140,7 +142,7 @@ class VaultManager:
         self.current_passphrase = passphrase
         self.is_locked = False
         self.record_activity()
-        return chats if isinstance(chats, list) else []
+        return migrate_chats(chats) if isinstance(chats, list) else []
 
     def lock(self):
         """Lock active session and wipe in-memory passphrase."""
@@ -183,7 +185,7 @@ class VaultManager:
             try:
                 with open(self.history_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    return data if isinstance(data, list) else []
+                    return migrate_chats(data) if isinstance(data, list) else []
             except Exception:
                 return []
         return []

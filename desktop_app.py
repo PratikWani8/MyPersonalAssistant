@@ -45,6 +45,7 @@ from workspace_profiles import WorkspaceManager
 from diff_viewer import build_diff_session
 from macros import MacroManager, shortcut_to_tk_sequence
 from rag_engine import RAGEngine
+from chat_tree import ChatTree, ensure_chat_tree, sync_chat_tree
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -390,6 +391,7 @@ class JugnuApp:
         self.rag_engine = RAGEngine()
         self.kb_enabled = True
         self.kb_win = None
+        self.tree_win = None
 
         self.build_ui()
         self.bind_hotkeys()
@@ -413,6 +415,7 @@ class JugnuApp:
         self.diff_btn.configure(text=self.t("diff_btn"))
         self.macros_btn.configure(text=self.t("macros_btn"))
         self.kb_btn.configure(text=self.t("kb_btn"))
+        self.tree_btn.configure(text=self.t("tree_btn"))
         self.root.after(250, self.warm_up)
         self.poll_speech()
         self.poll_stt()
@@ -483,6 +486,7 @@ class JugnuApp:
                 chat["messages"] = valid_messages
                 title = chat.get("title")
                 chat["title"] = title.strip() if isinstance(title, str) and title.strip() else "New Chat"
+                ensure_chat_tree(chat)
 
                 valid_chats.append(chat)
                 seen_ids.add(chat_id)
@@ -718,6 +722,9 @@ class JugnuApp:
         self.kb_btn = Button(self.sidebar, command=self.open_kb_dialog,
                              relief="flat", pady=10)
         self.kb_btn.pack(fill="x", padx=12, pady=(0, 8))
+        self.tree_btn = Button(self.sidebar, command=self.open_tree_explorer_dialog,
+                               relief="flat", pady=10)
+        self.tree_btn.pack(fill="x", padx=12, pady=(0, 8))
         self.language_btn = Button(self.sidebar, command=self.toggle_language,
                                       relief="flat", pady=10)
         self.language_btn.pack(fill="x", padx=12, pady=(0, 8))
@@ -953,7 +960,7 @@ class JugnuApp:
         for btn in [self.new_btn, self.theme_btn, self.voice_btn, self.language_btn,
                     self.voice_settings_btn, self.persona_studio_btn, self.prompts_btn,
                     self.workflow_btn, self.snippets_btn, self.vault_btn, self.arena_btn,
-                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn]:
+                    self.diagnostics_btn, self.diff_btn, self.macros_btn, self.kb_btn, self.tree_btn]:
             btn.configure(bg=c["accent"], fg="white", activebackground=c["accent2"],
                           activeforeground="white", cursor="hand2")
         self.voice_btn.configure(text=self.voice_button_text())
@@ -1426,6 +1433,7 @@ class JugnuApp:
         self.diff_btn.configure(text=self.t("diff_btn"))
         self.macros_btn.configure(text=self.t("macros_btn"))
         self.kb_btn.configure(text=self.t("kb_btn"))
+        self.tree_btn.configure(text=self.t("tree_btn"))
         self.language_btn.configure(text=self.t("language_btn", name=self.t("language_name")))
         self.theme_btn.configure(text=self.theme_button_text())
         self.header_title.configure(text=self.t("header_title"))
@@ -3640,6 +3648,135 @@ class JugnuApp:
         win.do_search = do_search
         return win
 
+    def switch_message_branch(self, node_id, delta):
+        chat = self.current_chat()
+        if not chat:
+            return
+        tree = ensure_chat_tree(chat)
+        tree.switch_sibling(node_id, delta)
+        sync_chat_tree(chat, tree)
+        if chat in self.chats:
+            self.save_history()
+        self.display_chat()
+        self.set_status("tree_switched_status")
+
+    def fork_from_message(self, node_id):
+        chat = self.current_chat()
+        if not chat:
+            return
+        tree = ensure_chat_tree(chat)
+        tree.fork_at(node_id)
+        sync_chat_tree(chat, tree)
+        if chat in self.chats:
+            self.save_history()
+        self.display_chat()
+        self.set_status("tree_fork_done_status")
+
+    def edit_and_fork_message(self, node_id, new_text=None, trigger_send=True):
+        chat = self.current_chat()
+        if not chat:
+            return None
+        tree = ensure_chat_tree(chat)
+        if node_id not in tree.nodes:
+            return None
+        orig = tree.nodes[node_id]
+        if new_text is None:
+            new_text = simpledialog.askstring(
+                self.t("tree_edit_prompt_title"),
+                self.t("tree_edit_fork_btn") + ":",
+                initialvalue=orig.content,
+                parent=self.root,
+            )
+        if not new_text or not new_text.strip():
+            return None
+        new_node = tree.edit_and_fork(node_id, new_text.strip(), timestamp=message_time_text())
+        sync_chat_tree(chat, tree)
+        if chat in self.chats:
+            self.save_history()
+        self.display_chat()
+        if trigger_send and orig.role == "user" and not self.busy:
+            self.busy = True
+            self.send_btn.configure(state="disabled")
+            self.set_status("status_thinking")
+            threading.Thread(target=self.ask_ollama, args=(chat["id"],), daemon=True).start()
+        return new_node
+
+    def open_tree_explorer_dialog(self):
+        """Open interactive Conversation Tree Explorer dialog."""
+        if getattr(self, "tree_win", None) and self.tree_win.winfo_exists():
+            self.tree_win.lift()
+            self.tree_win.focus_force()
+            return self.tree_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("tree_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("680x440")
+        win.transient(self.root)
+        self.tree_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+
+        lb = tk.Listbox(body, bg=c["panel"], fg=c["text"], relief="flat",
+                        font=("Consolas", 9), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, pady=(0, 10))
+
+        nodes_map = []
+
+        def refresh_tree():
+            lb.delete(0, "end")
+            nodes_map.clear()
+            chat = self.current_chat()
+            if not chat:
+                return
+            tree = ensure_chat_tree(chat)
+            for item in tree.list_branches():
+                indent = "  " * item["depth"]
+                active = "● " if item["active"] else "○ "
+                sib = f" [{item['sibling']}]" if item["has_siblings"] else ""
+                lb.insert("end", f"{active}{indent}{item['role']}{sib}: {item['preview']}")
+                nodes_map.append(item["id"])
+
+        def selected_node_id():
+            sel = lb.curselection()
+            if sel and sel[0] < len(nodes_map):
+                return nodes_map[sel[0]]
+            return None
+
+        def do_checkout():
+            nid = selected_node_id()
+            chat = self.current_chat()
+            if nid and chat:
+                tree = ensure_chat_tree(chat)
+                tree.checkout(nid)
+                sync_chat_tree(chat, tree)
+                if chat in self.chats:
+                    self.save_history()
+                self.display_chat()
+                self.set_status("tree_switched_status")
+                refresh_tree()
+
+        def do_fork():
+            nid = selected_node_id()
+            if nid:
+                self.fork_from_message(nid)
+                refresh_tree()
+
+        btns = tk.Frame(body, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("tree_checkout_btn"), command=do_checkout, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 8))
+        Button(btns, text=self.t("tree_fork_btn"), command=do_fork, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left")
+
+        refresh_tree()
+        win.listbox = lb
+        win.nodes_map = nodes_map
+        win.refresh_tree = refresh_tree
+        win.do_checkout = do_checkout
+        win.do_fork = do_fork
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -3768,12 +3905,23 @@ class JugnuApp:
         for child in self.messages_frame.winfo_children():
             child.destroy()
         chat = self.current_chat()
-        messages = chat.get("messages", []) if chat else []
-        if not messages:
+        if not chat:
+            self.show_welcome()
+            self.root.after(50, lambda: self.canvas.yview_moveto(1.0))
+            return
+        tree = ensure_chat_tree(chat)
+        nodes = tree.active_path_nodes()
+        if not nodes:
             self.show_welcome()
         else:
-            for msg in messages:
-                self.add_bubble(msg.get("role"), msg.get("content", ""), timestamp=msg.get("time"))
+            for node in nodes:
+                self.add_bubble(
+                    node.role,
+                    node.content,
+                    timestamp=node.timestamp,
+                    node_id=node.id,
+                    sibling_info=tree.sibling_info(node.id),
+                )
         self.root.after(50, lambda: self.canvas.yview_moveto(1.0))
 
     def show_welcome(self):
@@ -3934,7 +4082,7 @@ class JugnuApp:
             txt.insert("1.0", text)
             return text, []
 
-    def add_bubble(self, role, text, timestamp=None):
+    def add_bubble(self, role, text, timestamp=None, node_id=None, sibling_info=(1, 1)):
         c = self.colors
         is_user = role == "user"
         row = tk.Frame(self.messages_frame, bg=c["bg"])
@@ -3992,6 +4140,38 @@ class JugnuApp:
             diff_bubble_btn.pack(side="right", padx=(4, 0))
             diff_bubble_btn.configure(command=lambda t=text: self.open_diff_viewer_dialog(suggested_text=t))
             bubble.diff_btn = diff_bubble_btn
+
+        if node_id:
+            fork_btn = Button(header, text=self.t("tree_fork_btn"), font=("Segoe UI", 8, "bold"),
+                              relief="flat", bd=0, highlightthickness=0,
+                              bg=bubble["bg"], fg=c["muted"],
+                              activebackground=c["border"], activeforeground=c["accent"],
+                              cursor="hand2", padx=5, pady=1,
+                              command=lambda nid=node_id: self.fork_from_message(nid))
+            fork_btn.pack(side="right", padx=(4, 0))
+            bubble.fork_btn = fork_btn
+            if is_user:
+                edit_btn = Button(header, text=self.t("tree_edit_fork_btn"), font=("Segoe UI", 8, "bold"),
+                                  relief="flat", bd=0, highlightthickness=0,
+                                  bg=bubble["bg"], fg=c["muted"],
+                                  activebackground=c["border"], activeforeground=c["accent"],
+                                  cursor="hand2", padx=5, pady=1,
+                                  command=lambda nid=node_id: self.edit_and_fork_message(nid))
+                edit_btn.pack(side="right", padx=(4, 0))
+                bubble.edit_fork_btn = edit_btn
+            pos, total = sibling_info
+            if total > 1:
+                next_btn = Button(header, text="▶", font=("Segoe UI", 8, "bold"), relief="flat", bd=0,
+                                  bg=bubble["bg"], fg=c["accent"], cursor="hand2", padx=3, pady=1,
+                                  command=lambda nid=node_id: self.switch_message_branch(nid, 1))
+                next_btn.pack(side="right")
+                sib_lbl = tk.Label(header, text=f"{pos}/{total}", bg=bubble["bg"], fg=c["muted"], font=("Segoe UI", 8, "bold"))
+                sib_lbl.pack(side="right", padx=2)
+                prev_btn = Button(header, text="◀", font=("Segoe UI", 8, "bold"), relief="flat", bd=0,
+                                  bg=bubble["bg"], fg=c["accent"], cursor="hand2", padx=3, pady=1,
+                                  command=lambda nid=node_id: self.switch_message_branch(nid, -1))
+                prev_btn.pack(side="right")
+                bubble.branch_controls = (prev_btn, sib_lbl, next_btn)
 
         hover_bg = c["border"]
 
@@ -4189,9 +4369,11 @@ class JugnuApp:
         if chat.get("title") == "New Chat":
             chat["title"] = user_text[:34]
         time_now = message_time_text()
-        chat["messages"].append({"role": "user", "content": user_text, "time": time_now})
+        tree = ensure_chat_tree(chat)
+        new_node = tree.append_message("user", user_text, timestamp=time_now)
+        sync_chat_tree(chat, tree)
         self.input_box.delete("1.0", "end")
-        self.add_bubble("user", user_text, timestamp=time_now)
+        self.add_bubble("user", user_text, timestamp=time_now, node_id=new_node.id, sibling_info=tree.sibling_info(new_node.id))
         self.refresh_history_list()
         self.save_history()
         self.busy = True
@@ -4344,14 +4526,18 @@ class JugnuApp:
             chat = next((c for c in self.chats if c.get("id") == chat_id), None)
         time_now = message_time_text()
         if chat and isinstance(answer, str) and answer.strip():
-            message = {"role": "assistant", "content": answer, "time": time_now}
-            if is_error:
-                message["is_error"] = True
-            chat["messages"].append(message)
+            tree = ensure_chat_tree(chat)
+            ans_node = tree.append_message("assistant", answer, timestamp=time_now, is_error=is_error)
+            sync_chat_tree(chat, tree)
             self.save_history()
+        else:
+            ans_node = None
         # Only display if the user is still viewing the chat that received the answer.
         if chat and chat.get("id") == self.current_id:
-            self.add_bubble("assistant", answer, timestamp=time_now)
+            if ans_node:
+                self.add_bubble("assistant", answer, timestamp=time_now, node_id=ans_node.id, sibling_info=tree.sibling_info(ans_node.id))
+            else:
+                self.add_bubble("assistant", answer, timestamp=time_now)
             self.canvas.yview_moveto(1.0)
             if self.voice_enabled:
                 self.tts.speak(plain_text(answer))
