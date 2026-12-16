@@ -24,6 +24,7 @@ from rag_engine import RAGEngine
 from chat_tree import ChatTree
 from vision_ingest import load_image_file, resolve_vision_model
 from tool_sandbox import ToolAgentLoop
+from memory_store import MemoryStore
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -79,12 +80,14 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None, history_messages=None):
+def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None, history_messages=None, memory_context=None):
     sys_prompt = SYSTEM_PROMPT
     if workspace is not None:
         ws_notes = workspace.format_context_notes()
         if ws_notes:
             sys_prompt = f"{sys_prompt}\n\n{ws_notes}"
+    if memory_context:
+        sys_prompt = f"{sys_prompt}\n\n{memory_context}"
     if kb_context:
         sys_prompt = f"{sys_prompt}\n\n{kb_context}"
     if doc_context:
@@ -146,8 +149,11 @@ def show_help():
     print("16. /checkout <id>      - Switch active branch node")
     print("17. /image <path|clear> - Attach image for offline vision Q&A")
     print("18. /tools <on|off>     - Toggle approval-gated workspace tool loop")
-    print("19. help                - Show available commands")
-    print("20. bye                 - Exit the assistant")
+    print("19. /remember <fact>    - Save a fact to long-term user memory")
+    print("20. /memories [query]   - List or toggle (/memories on|off) long-term memories")
+    print("21. /forget <id>        - Remove a memory entry")
+    print("22. help                - Show available commands")
+    print("23. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -246,7 +252,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   macro_manager: MacroManager = None,
                   rag_engine: RAGEngine = None,
                   chat_tree: ChatTree = None,
-                  workspace_root: str = None):
+                  workspace_root: str = None,
+                  memory_store: MemoryStore = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
@@ -255,6 +262,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     macros_mgr = macro_manager or MacroManager()
     kb = rag_engine or RAGEngine()
     tree = chat_tree or ChatTree()
+    mem_store = memory_store or MemoryStore()
     kb_enabled = True
     tools_enabled = False
     last_answer = ""
@@ -330,6 +338,42 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             else:
                 snip = shelf.pin_from_message(raw_content)
                 print(f"\n[Snippet Shelf] Saved snippet: {snip.title} [{snip.language}]")
+
+        # Long-Term User Memory
+        elif command == "/remember" or command.startswith("/remember "):
+            fact = user_input[9:].strip()
+            if not fact:
+                print("\n[Memory] Usage: /remember <fact>")
+            else:
+                try:
+                    entry = mem_store.remember(fact)
+                    print(f"\n[Memory] Remembered [{entry.id}]: {entry.fact}")
+                except ValueError as exc:
+                    print(f"\n[Memory] Blocked: {exc}")
+
+        elif command == "/memories" or command.startswith("/memories "):
+            arg = user_input[9:].strip()
+            if arg.lower() in ("on", "off"):
+                mem_store.set_enabled(arg.lower() == "on")
+                print(f"\n[Memory] Auto-recall set to: {'on' if mem_store.enabled else 'off'}")
+            else:
+                items = mem_store.list_memories(query=arg or None)
+                if not items:
+                    print("\n[Memory] No memories stored yet.")
+                else:
+                    print(f"\nLong-Term Memories (enabled={'on' if mem_store.enabled else 'off'}):")
+                    for m in items:
+                        pin = "[PIN] " if m.pinned else ""
+                        print(f"  - [{m.id}] {pin}[{m.category}] {m.fact}")
+
+        elif command == "/forget" or command.startswith("/forget "):
+            target = user_input[7:].strip()
+            if not target:
+                print("\n[Memory] Usage: /forget <id>")
+            elif mem_store.forget(target):
+                print(f"\n[Memory] Forgot '{target}'.")
+            else:
+                print(f"\n[Memory] Memory '{target}' not found.")
 
         # Tool Sandbox Toggle
         elif command == "/tools" or command.startswith("/tools "):
@@ -534,6 +578,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             print("\nAssistant: Thinking...")
             img_list = [pending_image.base64_data] if pending_image else None
             tree.append_message("user", protected, images=img_list)
+            mem_store.extract_from_text(protected)
+            mem_ctx = mem_store.format_context(protected)
             ctx = attached_doc.format_context(query=protected) if attached_doc else None
             kb_ctx = kb.format_context(protected) if (kb_enabled and kb.chunks) else None
             active_ws = ws_manager.get_active_profile()
@@ -547,6 +593,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
             if tools_enabled:
                 from core import build_messages as _build_msgs
                 sys_p = SYSTEM_PROMPT
+                if mem_ctx:
+                    sys_p = f"{sys_p}\n\n{mem_ctx}"
                 if kb_ctx:
                     sys_p = f"{sys_p}\n\n{kb_ctx}"
                 if ctx:
@@ -567,6 +615,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                     model_override=vision_override,
                     kb_context=kb_ctx,
                     history_messages=tree.active_messages(),
+                    memory_context=mem_ctx,
                 )
             pending_image = None
             tree.append_message("assistant", answer)
