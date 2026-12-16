@@ -21,6 +21,7 @@ class TreeNode:
     content: str
     timestamp: Optional[str] = None
     is_error: bool = False
+    images: List[str] = field(default_factory=list)
     children_ids: List[str] = field(default_factory=list)
     active_child_id: Optional[str] = None
 
@@ -37,6 +38,8 @@ class TreeNode:
             data["timestamp"] = self.timestamp
         if self.is_error:
             data["is_error"] = True
+        if self.images:
+            data["images"] = list(self.images)
         return data
 
     def to_message_dict(self) -> Dict[str, Any]:
@@ -49,6 +52,8 @@ class TreeNode:
             msg["time"] = self.timestamp
         if self.is_error:
             msg["is_error"] = True
+        if self.images:
+            msg["images"] = list(self.images)
         return msg
 
     @classmethod
@@ -60,6 +65,7 @@ class TreeNode:
             content=str(data.get("content", "")),
             timestamp=data.get("timestamp") or data.get("time"),
             is_error=bool(data.get("is_error", False)),
+            images=[str(x) for x in (data.get("images") or []) if x],
             children_ids=list(data.get("children_ids") or []),
             active_child_id=data.get("active_child_id"),
         )
@@ -112,6 +118,7 @@ class ChatTree:
         is_error: bool = False,
         parent_id: Optional[str] = "__ACTIVE_LEAF__",
         node_id: Optional[str] = None,
+        images: Optional[List[str]] = None,
     ) -> TreeNode:
         """Append a message node under the active leaf (or explicit parent_id)."""
         if parent_id == "__ACTIVE_LEAF__":
@@ -127,6 +134,7 @@ class ChatTree:
             content=content,
             timestamp=timestamp,
             is_error=is_error,
+            images=[str(x) for x in (images or []) if x],
         )
         self.nodes[nid] = node
         if parent_id is None:

@@ -51,6 +51,7 @@ from diff_viewer import build_diff_session
 from macros import MacroManager, shortcut_to_tk_sequence
 from rag_engine import RAGEngine
 from chat_tree import ChatTree, ensure_chat_tree, sync_chat_tree
+from vision_ingest import load_clipboard_image, load_image_file, resolve_vision_model
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -533,6 +534,8 @@ class JugnuApp:
         self.kb_enabled = True
         self.kb_win = None
         self.tree_win = None
+        self.pending_images = []
+        self._bubble_photos = []
 
         self.build_ui()
         self.bind_hotkeys()
@@ -948,6 +951,8 @@ class JugnuApp:
         self.waveform_hud = WaveformHUD(self.hud_container, on_cancel=self.cancel_dictation)
         self.waveform_hud.pack(fill="x", expand=True)
 
+        self.image_preview_bar = tk.Frame(self.bottom)
+
         self.input_row = tk.Frame(self.bottom)
         self.input_row.pack(fill="x", expand=True)
 
@@ -967,6 +972,10 @@ class JugnuApp:
         self.attach_doc_btn = Button(self.input_row, command=self.open_attach_doc_dialog,
                                      relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=12)
         self.attach_doc_btn.pack(side="right", padx=(0, 8))
+
+        self.attach_img_btn = Button(self.input_row, command=self.attach_image_dialog,
+                                     relief="flat", font=("Segoe UI", 9, "bold"), padx=8, pady=12)
+        self.attach_img_btn.pack(side="right", padx=(0, 8))
 
         self.privacy_btn = Button(self.input_row, command=self.toggle_privacy_mode,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=12)
@@ -2397,6 +2406,10 @@ class JugnuWindow(QMainWindow):
         doc_fg = c["accent"] if getattr(self, "attached_doc", None) else c["muted"]
         self.attach_doc_btn.configure(bg=doc_bg, fg=doc_fg, activebackground=c["border"],
                                       activeforeground=c["text"], cursor="hand2")
+        img_bg = c["panel"] if getattr(self, "pending_images", None) else c["sidebar"]
+        img_fg = c["accent"] if getattr(self, "pending_images", None) else c["muted"]
+        self.attach_img_btn.configure(bg=img_bg, fg=img_fg, activebackground=c["border"],
+                                      activeforeground=c["text"], cursor="hand2")
         priv_bg = c["sidebar"] if self.privacy_mode == "off" else c["panel"]
         priv_fg = c["muted"] if self.privacy_mode == "off" else c["accent"]
         self.privacy_btn.configure(bg=priv_bg, fg=priv_fg, activebackground=c["border"],
@@ -2913,6 +2926,8 @@ class JugnuWindow(QMainWindow):
         self.root.bind("<Control-Shift-S>", lambda _e: self.open_snippet_shelf())
         self.root.bind("<Control-Shift-d>", lambda _e: self.open_diagnostics_dialog())
         self.root.bind("<Control-Shift-D>", lambda _e: self.open_diagnostics_dialog())
+        self.root.bind("<Control-Shift-i>", lambda _e: self.paste_clipboard_image())
+        self.root.bind("<Control-Shift-I>", lambda _e: self.paste_clipboard_image())
         self.bind_macro_hotkeys()
 
     def bind_macro_hotkeys(self):
@@ -3112,6 +3127,7 @@ class JugnuWindow(QMainWindow):
         self.send_btn.configure(text=self.t("send_btn"))
         self.workspace_btn.configure(text=self.workspace_button_text())
         self.attach_doc_btn.configure(text=self.attach_doc_button_text())
+        self.attach_img_btn.configure(text=self.t("img_attach_btn"))
         self.privacy_btn.configure(text=self.privacy_button_text())
         self.mic_btn.configure(text=self.mic_button_text())
         self.waveform_hud.set_texts(
@@ -5512,6 +5528,86 @@ class JugnuWindow(QMainWindow):
         win.do_fork = do_fork
         return win
 
+    def _refresh_image_preview_bar(self):
+        c = self.colors
+        for child in self.image_preview_bar.winfo_children():
+            child.destroy()
+        imgs = getattr(self, "pending_images", [])
+        if not imgs:
+            self.image_preview_bar.pack_forget()
+            if hasattr(self, "attach_img_btn"):
+                self.attach_img_btn.configure(bg=c["sidebar"], fg=c["muted"])
+            return
+
+        self.image_preview_bar.configure(bg=c["panel"], padx=10, pady=6)
+        self.image_preview_bar.pack(fill="x", pady=(0, 6), before=self.input_row)
+        if hasattr(self, "attach_img_btn"):
+            self.attach_img_btn.configure(bg=c["panel"], fg=c["accent"])
+
+        for im in imgs:
+            kb = max(1, im.byte_size // 1024)
+            tk.Label(
+                self.image_preview_bar,
+                text=f"🖼 {im.filename} ({kb} KB)",
+                bg=c["panel"], fg=c["text"], font=("Segoe UI", 9, "bold"),
+            ).pack(side="left", padx=(0, 8))
+        Button(
+            self.image_preview_bar,
+            text=self.t("img_paste_btn"),
+            command=self.paste_clipboard_image,
+            bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 8, "bold"), padx=8, pady=2,
+        ).pack(side="left", padx=(0, 6))
+        Button(
+            self.image_preview_bar,
+            text=self.t("img_clear_btn"),
+            command=self.clear_pending_images,
+            bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 8, "bold"), padx=8, pady=2,
+        ).pack(side="right")
+
+    def attach_image_file(self, path, warn_ui=False):
+        im = load_image_file(path)
+        self.pending_images = [im]
+        self._refresh_image_preview_bar()
+        kb = max(1, im.byte_size // 1024)
+        self.set_status("img_attached_status", name=im.filename, size_kb=kb)
+        active_ws = self.workspace_manager.get_active_profile() if getattr(self, "workspace_manager", None) else None
+        route = resolve_vision_model(active_ws.default_model if active_ws else "")
+        if route.get("warning") and not route.get("ok") and warn_ui:
+            messagebox.showwarning(self.t("img_vision_warning_title"), route["warning"], parent=self.root)
+        elif route.get("warning"):
+            self.status.configure(text="• " + route["warning"])
+        return im
+
+    def attach_image_dialog(self):
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            filetypes=[("Image Files", "*.png;*.jpg;*.jpeg;*.webp"), ("All Files", "*.*")],
+        )
+        if not path:
+            return None
+        try:
+            return self.attach_image_file(path, warn_ui=True)
+        except Exception as exc:
+            messagebox.showerror(self.t("img_error_title"), str(exc), parent=self.root)
+            return None
+
+    def paste_clipboard_image(self):
+        try:
+            im = load_clipboard_image()
+            self.pending_images = [im]
+            self._refresh_image_preview_bar()
+            kb = max(1, im.byte_size // 1024)
+            self.set_status("img_attached_status", name=im.filename, size_kb=kb)
+            return im
+        except Exception as exc:
+            messagebox.showerror(self.t("img_error_title"), str(exc), parent=self.root)
+            return None
+
+    def clear_pending_images(self):
+        self.pending_images = []
+        self._refresh_image_preview_bar()
+        self.set_status("img_cleared_status")
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -5645,6 +5741,11 @@ class JugnuWindow(QMainWindow):
                 widget.deleteLater()
 
     def display_chat(self):
+        self.read_buttons = []
+        self._bubble_photos = []
+        self.bubble_items.clear()
+        for child in self.messages_frame.winfo_children():
+            child.destroy()
         self.clear_messages()
         self.refresh_history_list()
         chat = self.current_chat()
@@ -5664,6 +5765,7 @@ class JugnuWindow(QMainWindow):
                     timestamp=node.timestamp,
                     node_id=node.id,
                     sibling_info=tree.sibling_info(node.id),
+                    images=node.images,
                 )
         self.root.after(50, lambda: self.canvas.yview_moveto(1.0))
         if hasattr(self, "persona_combo"):
@@ -5980,7 +6082,7 @@ class JugnuWindow(QMainWindow):
             self.streaming_bubble_info = None
             return None
 
-    def add_bubble(self, role, text, timestamp=None, node_id=None, sibling_info=(1, 1)):
+    def add_bubble(self, role, text, timestamp=None, node_id=None, sibling_info=(1, 1), images=None):
         c = self.colors
         is_user = role == "user"
         c = getattr(self, "colors", LIGHT)
@@ -6091,6 +6193,24 @@ class JugnuWindow(QMainWindow):
         copy_btn.bind("<Enter>", on_btn_enter)
         copy_btn.bind("<Leave>", on_btn_leave)
 
+        canvas_w = self.current_canvas_width()
+        if images:
+            for b64_img in images:
+                try:
+                    photo = tk.PhotoImage(data=b64_img)
+                    if photo.width() > 220 or photo.height() > 160:
+                        factor = max(1, int(max(photo.width() / 220, photo.height() / 160)))
+                        photo = photo.subsample(factor, factor)
+                    self._bubble_photos.append(photo)
+                    tk.Label(bubble, image=photo, bg=bubble["bg"]).pack(anchor="w", padx=12, pady=(2, 4))
+                except tk.TclError:
+                    tk.Label(bubble, text="[🖼 Attached Image]", bg=bubble["bg"], fg=c["muted"], font=("Segoe UI", 8, "italic")).pack(anchor="w", padx=12, pady=(2, 2))
+        # Assistant replies are Markdown; what you type yourself is always shown exactly as typed.
+        segments = None if is_user else render_markdown(text)
+        measure_text = text if segments is None else self.measure_text(segments)
+        calc_cols = self.compute_bubble_cols(measure_text, canvas_w)
+
+        txt = tk.Text(bubble, font=self.bubble_font, wrap="word", width=calc_cols,
         txt = tk.Text(bubble, font=self.bubble_font, wrap="word", width=18,
                       relief="flat", bd=0, highlightthickness=0,
                       bg=bubble["bg"], fg=c["text"],
@@ -6268,11 +6388,15 @@ class JugnuWindow(QMainWindow):
         if chat.get("title") == "New Chat":
             chat["title"] = user_text[:34]
         time_now = message_time_text()
+        attached_imgs = [im.base64_data for im in getattr(self, "pending_images", [])]
         tree = ensure_chat_tree(chat)
-        new_node = tree.append_message("user", user_text, timestamp=time_now)
+        new_node = tree.append_message("user", user_text, timestamp=time_now, images=attached_imgs)
         sync_chat_tree(chat, tree)
+        self.pending_images = []
+        if hasattr(self, "image_preview_bar"):
+            self._refresh_image_preview_bar()
         self.input_box.delete("1.0", "end")
-        self.add_bubble("user", user_text, timestamp=time_now, node_id=new_node.id, sibling_info=tree.sibling_info(new_node.id))
+        self.add_bubble("user", user_text, timestamp=time_now, node_id=new_node.id, sibling_info=tree.sibling_info(new_node.id), images=attached_imgs)
         self.refresh_history_list()
         self.save_history()
         self.busy = True
@@ -6465,6 +6589,11 @@ class JugnuWindow(QMainWindow):
             chat_kwargs["model"] = active_ws.default_model
         macro_model = saved_chat.pop("model_override", None)
         model_name = macro_model or (active_ws.default_model if active_ws else "")
+        has_images = any(m.get("images") for m in messages if m.get("role") == "user")
+        if has_images:
+            route = resolve_vision_model(model_name)
+            if route.get("ok"):
+                model_name = route["model"]
         if model_name:
             chat_kwargs["model"] = model_name
         result = ollama_chat(messages, **chat_kwargs)

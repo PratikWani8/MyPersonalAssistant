@@ -375,6 +375,14 @@ STRINGS = {
         "tree_fork_done_status": "Branched from message — send your next prompt.",
         "tree_edit_prompt_title": "Edit Prompt & Create Branch",
         "tree_switched_status": "Switched active branch.",
+        # Multimodal Vision Input
+        "img_attach_btn": "🖼 Image",
+        "img_paste_btn": "📋 Paste Screenshot",
+        "img_clear_btn": "✕ Clear Image",
+        "img_attached_status": "Attached image: {name} ({size_kb} KB)",
+        "img_cleared_status": "Attached image cleared.",
+        "img_error_title": "Image Attachment Error",
+        "img_vision_warning_title": "Vision Model Notice",
         # Search and Export
         "search_placeholder": "🔍 Search chats... (Ctrl+F)",
         "search_matches_count": "{count} found",
@@ -883,6 +891,14 @@ STRINGS = {
         "tree_fork_done_status": "Message se naya branch bana — agla prompt bhejein.",
         "tree_edit_prompt_title": "Prompt Edit Karein & Branch Banayein",
         "tree_switched_status": "Active branch badal gaya.",
+        # Multimodal Vision Input
+        "img_attach_btn": "🖼 Image",
+        "img_paste_btn": "📋 Screenshot Paste",
+        "img_clear_btn": "✕ Image Hatayein",
+        "img_attached_status": "Image attach hua: {name} ({size_kb} KB)",
+        "img_cleared_status": "Attached image hata diya gaya.",
+        "img_error_title": "Image Attachment Error",
+        "img_vision_warning_title": "Vision Model Notice",
         # Search and Export
         "search_placeholder": "🔍 Chats dhoondein... (Ctrl+F)",
         "search_matches_count": "{count} mile",
