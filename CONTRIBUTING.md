@@ -42,55 +42,96 @@ In accordance with WOCS guidelines, here is our project AI policy:
 
 ---
 
-## 🚀 How to Contribute (Step-by-Step)
+# 🚀 How to Contribute (Step-by-Step)
 
-### 1. Claim an Issue First (Required)
+We welcome contributions! Please follow these steps to ensure a smooth contribution process.
+
+## 1. Claim an Issue First (Required)
+
 - Browse open issues in the [Issues tab](https://github.com/kismatkumari56/MyPersonalAssistant/issues).
-- Comment on the issue asking to be assigned.
-- **Wait for @kismatkumari56 to assign it to you before writing any code.**
+- Comment on the issue requesting to be assigned.
+- **Wait for @kismatkumari56 to assign the issue to you before writing any code.**
 
-### 2. Fork & Clone
+## 2. Fork & Clone
+
 1. Fork this repository to your GitHub account.
 2. Clone your fork locally:
-   `ash
+
+   ```bash
    git clone https://github.com/<your-username>/MyPersonalAssistant.git
    cd MyPersonalAssistant
-   `
-3. Add the upstream remote:
-   `ash
+   ```
+
+3. Add the original repository as the upstream remote:
+
+   ```bash
    git remote add upstream https://github.com/kismatkumari56/MyPersonalAssistant.git
-   `
+   ```
 
-### 3. Create a Branch
-`ash
+## 3. Create a Branch
+
+Create a separate branch for your feature or bug fix.
+
+For a new feature:
+
+```bash
 git checkout -b feature/your-feature-name
-# or
+```
+
+For a bug fix:
+
+```bash
 git checkout -b fix/your-bugfix-name
-`
+```
 
-### 4. Setup & Test Locally
-- Follow the setup guide in [README.md](README.md).
-- Install dependencies (pip install -r requirements.txt).
-- If working with Ollama, ensure ollama run llama3.2:3b is accessible.
-- Test your changes:
-  `ash
+## 4. Set Up & Test Locally
+
+- Follow the setup instructions in [README.md](README.md).
+- Install the required dependencies:
+
+  ```bash
+  pip install -r requirements.txt
+  ```
+
+- If working with Ollama, ensure Ollama is installed and the required model is available:
+
+  ```bash
+  ollama run llama3.2:3b
+  ```
+
+- Test your changes locally:
+
+  ```bash
   python desktop_app.py
-  `
+  python -m pytest
+  ```
 
-### 5. Commit & Push
-- Write clear commit messages:
-  `ash
+- Ensure all relevant tests pass before submitting your changes.
+
+## 5. Commit & Push
+
+- Write clear and descriptive commit messages following conventional commit conventions.
+
+  Example:
+
+  ```bash
+  git add .
   git commit -m "feat: add keyboard shortcut for send"
-  `
-- Push to your fork:
-  `ash
-  git push origin feature/your-feature-name
-  `
+  ```
 
-### 6. Submit a Pull Request
-- Open a PR against the main branch of kismatkumari56/MyPersonalAssistant.
-- In the PR description, mention your assigned issue (e.g., Closes #5).
-- Ensure you follow the PR template checklist.
+- Push your branch to your fork:
+
+  ```bash
+  git push origin feature/your-feature-name
+  ```
+
+## 6. Submit a Pull Request
+
+- Open a Pull Request against the `main` branch of `kismatkumari56/MyPersonalAssistant`.
+- Link the issue assigned to you in the PR description (e.g., `Closes #5`).
+- Provide a clear description of your changes.
+- Include screenshots if your changes affect the UI.
+- Ensure all checks pass and follow the Pull Request template checklist.
 
 ---
 
