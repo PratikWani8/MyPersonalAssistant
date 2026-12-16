@@ -1,21 +1,15 @@
+from __future__ import annotations
+
 """Local Semantic Vector Knowledge Base & Multi-Document RAG Engine for JUGNU.
 
 Recursively ingests .md, .txt, .py, .json, and .csv files into chunked records
 persisted locally in rag_index.json with content-hash incremental re-indexing,
 optional Ollama embeddings via core.embed_texts(), automatic BM25/TF-IDF
 lexical fallback, and [KB #1], [KB #2] citation grounding.
-"""
-"""100% Offline Local Knowledge Base RAG Engine for JUGNU.
 
-Provides:
-- Syntax-aware recursive document chunking with heading preservation.
-- Lexical BM25 inverted index.
-- Vector store with pure Python cosine similarity.
-- Hybrid BM25 + Cosine retrieval via Reciprocal Rank Fusion (RRF).
-- KnowledgeBase coordinator with atomic JSON persistence.
+Supports syntax-aware chunking, BM25 and cosine similarity retrieval,
+Reciprocal Rank Fusion (RRF), and atomic JSON index persistence.
 """
-
-from __future__ import annotations
 
 import hashlib
 import json
@@ -198,6 +192,7 @@ class RAGEngine:
 
     def load(self) -> None:
         if not os.path.isfile(self.index_path):
+            return
 import logging
 import math
 import os
@@ -827,12 +822,6 @@ class KnowledgeBase:
         )
         blocks = [f"{item.citation_id} ({item.source_label})\n{item.chunk.text}" for item in items]
         return header + "\n\n".join(blocks)
-                self.indexed_files = set(data.get("indexed_files", []))
-                raw_chunks = data.get("chunks", [])
-                self.chunks = {item["id"]: DocumentChunk(**item) for item in raw_chunks}
-            self._rebuild_bm25()
-        except Exception as e:
-            logger.warning("Failed to load RAG index from %s: %e", self.index_path, e)
 
     def query(
         self,

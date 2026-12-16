@@ -106,9 +106,6 @@ def get_date():
 
 # ---------------- AI CHAT ----------------
 
-def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None, history_messages=None):
-def ask_ai(user_message, doc_context=None, workspace=None, model_override=None, kb_context=None):
-def ask_ai(user_message, doc_context=None, workspace=None):
 def ask_ai(user_message, doc_context=None):
     sys_prompt = f"{SYSTEM_PROMPT}\n\n{doc_context}" if doc_context else SYSTEM_PROMPT
     result = chat(build_messages(sys_prompt, [{"role": "user", "content": user_message}]))
@@ -288,6 +285,11 @@ def show_help():
     print("19. /rag                 - Local knowledge base RAG index & search")
     print("18. help                 - Show available commands")
     print("19. bye                  - Exit the assistant")
+    print("20. /search <query>      - Search chat history (supports tag:, #tag, persona:)")
+    print("21. /export <id> [fmt]   - Export a conversation (md, html, json, txt)")
+    print("22. /chats               - List saved conversations")
+    print("23. /tags                - List all conversation tags")
+    print("24. /tag <add|remove|list> - Manage tags on the active chat")
     print("\nYou can also ask any general question.")
 
 
@@ -335,8 +337,6 @@ def list_prompts(manager: PromptLibraryManager, query: str = ""):
             print(f"      {tpl.description}")
 
 
-def use_prompt_template(manager: PromptLibraryManager, identifier: str,
-                        guard: PIIGuard = None):
 def use_prompt_template(manager: PromptLibraryManager, identifier: str):
     """Interactively fill template variables and submit rendered prompt to Ollama."""
     if not identifier.strip():
@@ -383,7 +383,6 @@ def use_prompt_template(manager: PromptLibraryManager, identifier: str):
 
 def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGuard = None,
                   snippet_manager: SnippetShelfManager = None,
-                  workspace_manager: WorkspaceManager = None):
                   workspace_manager: WorkspaceManager = None,
                   macro_manager: MacroManager = None,
                   rag_engine: RAGEngine = None,
@@ -740,6 +739,52 @@ def run_assistant(model=None, persona_name="default", initial_files=None):
                         role_tag = "User" if res.role == "user" else "JUGNU"
                         time_str = f" ({res.timestamp})" if res.timestamp else ""
                         print(f"{idx}. [{res.chat_title}]{time_str} {role_tag}: {res.snippet}")
+
+        # List all tags across saved chats
+        elif command == "/tags":
+            from jugnu_core import collect_all_tags
+            history = _load_history()
+            tags = collect_all_tags(history)
+            if not tags:
+                print("\nAssistant: No tags found in saved conversations.")
+            else:
+                print("\nSaved Tags: " + ", ".join(f"#{t}" for t in tags))
+
+        # Manage tags on the most recent saved conversation: /tag <add|remove|list> [tag]
+        elif command == "/tag" or command.startswith("/tag "):
+            from jugnu_core import add_chat_tag, remove_chat_tag, save_history as save_jugnu_history
+            parts = user_input.split(maxsplit=2)
+            action = parts[1].lower() if len(parts) >= 2 else "list"
+            raw_tag = parts[2].strip() if len(parts) >= 3 else ""
+            history = _load_history()
+            if not history:
+                print("\nAssistant: No saved conversation available to tag.")
+            else:
+                target_chat = history[-1]
+                if action == "list":
+                    chat_tags = target_chat.get("tags") or []
+                    if chat_tags:
+                        print(f"\nTags for '{target_chat.get('title', 'Chat')}': " + ", ".join(f"#{t}" for t in chat_tags))
+                    else:
+                        print(f"\nAssistant: No tags on '{target_chat.get('title', 'Chat')}'.")
+                elif action == "add":
+                    if not raw_tag:
+                        print("\nAssistant: Usage: /tag add <tag_name>")
+                    elif add_chat_tag(target_chat, raw_tag):
+                        save_jugnu_history(history)
+                        print(f"\nAssistant: Added tag #{target_chat['tags'][-1]} to '{target_chat.get('title', 'Chat')}'.")
+                    else:
+                        print("\nAssistant: Could not add tag (empty or already present).")
+                elif action == "remove":
+                    if not raw_tag:
+                        print("\nAssistant: Usage: /tag remove <tag_name>")
+                    elif remove_chat_tag(target_chat, raw_tag):
+                        save_jugnu_history(history)
+                        print(f"\nAssistant: Removed tag '{raw_tag}' from '{target_chat.get('title', 'Chat')}'.")
+                    else:
+                        print(f"\nAssistant: Tag '{raw_tag}' not found on '{target_chat.get('title', 'Chat')}'.")
+                else:
+                    print("\nAssistant: Usage: /tag <add|remove|list> [tag_name]")
 
         # Export chat
         elif command.startswith("/export"):

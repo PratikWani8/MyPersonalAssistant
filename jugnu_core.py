@@ -73,6 +73,55 @@ def message_time_text():
 
 
 # ---------- Chat history ----------
+def normalize_tag(tag):
+    """Normalize a conversation tag (lowercase, no leading '#', hyphen-separated)."""
+    if not isinstance(tag, str):
+        return ""
+    cleaned = tag.strip().lstrip("#").strip().lower()
+    cleaned = "-".join(cleaned.split())
+    cleaned = "".join(ch for ch in cleaned if ch.isalnum() or ch in ("-", "_")).strip("-_")
+    return cleaned
+
+
+def add_chat_tag(chat, tag):
+    """Add a normalized tag to a chat dict. Returns True if newly added."""
+    if not isinstance(chat, dict):
+        return False
+    norm = normalize_tag(tag)
+    if not norm:
+        return False
+    tags = chat.setdefault("tags", [])
+    if norm in tags:
+        return False
+    tags.append(norm)
+    return True
+
+
+def remove_chat_tag(chat, tag):
+    """Remove a normalized tag from a chat dict. Returns True if removed."""
+    if not isinstance(chat, dict) or not isinstance(chat.get("tags"), list):
+        return False
+    norm = normalize_tag(tag)
+    if norm not in chat["tags"]:
+        return False
+    chat["tags"].remove(norm)
+    if not chat["tags"]:
+        chat.pop("tags", None)
+    return True
+
+
+def collect_all_tags(chats):
+    """Return sorted unique normalized tags across all conversations."""
+    unique = set()
+    for chat in chats or []:
+        if isinstance(chat, dict) and isinstance(chat.get("tags"), list):
+            for raw_tag in chat["tags"]:
+                norm = normalize_tag(raw_tag)
+                if norm:
+                    unique.add(norm)
+    return sorted(unique)
+
+
 def new_chat():
     """An empty, unsaved chat. It only goes into the history once a message is sent."""
     return {"id": str(uuid.uuid4()), "title": NEW_CHAT_TITLE, "messages": []}
@@ -144,6 +193,17 @@ def load_history(path=HISTORY_FILE):
                 chat["is_custom_title"] = True
             title = chat.get("title")
             chat["title"] = title.strip() if isinstance(title, str) and title.strip() else NEW_CHAT_TITLE
+            if "tags" in chat:
+                raw_tags = chat["tags"] if isinstance(chat["tags"], list) else []
+                clean_tags = []
+                for raw_tag in raw_tags:
+                    norm = normalize_tag(raw_tag)
+                    if norm and norm not in clean_tags:
+                        clean_tags.append(norm)
+                if clean_tags:
+                    chat["tags"] = clean_tags
+                else:
+                    chat.pop("tags", None)
 
             valid_chats.append(chat)
             seen_ids.add(chat_id)

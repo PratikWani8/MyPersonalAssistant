@@ -69,6 +69,9 @@ STRINGS = {
         # Dialogs
         "clear_dialog_title": "Clear Current Chat",
         "clear_dialog_message": "Permanently remove this chat from your history?",
+        "chat_menu_tags": "??  Manage Tags",
+        "tags_dialog_title": "Manage Chat Tags",
+        "tags_dialog_prompt": "Enter comma-separated tags (e.g. python, backend, notes):",
         "chat_menu_rename": "✎  Rename",
         "chat_menu_delete": "🗑  Delete",
         "rename_dialog_title": "Rename Chat",
@@ -577,6 +580,9 @@ STRINGS = {
         # Dialogs
         "clear_dialog_title": "Current Chat Clear Karo",
         "clear_dialog_message": "Is current chat ko history se permanently clear kar dein?",
+        "chat_menu_tags": "??  Tags Manage Karein",
+        "tags_dialog_title": "Chat Tags Manage Karein",
+        "tags_dialog_prompt": "Comma-separated tags likhein (jaise python, backend, notes):",
         "chat_menu_rename": "✎  Naam Badlo",
         "chat_menu_delete": "🗑  Delete Karo",
         "rename_dialog_title": "Chat ka Naam Badlo",
