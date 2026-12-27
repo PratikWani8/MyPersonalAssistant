@@ -405,6 +405,15 @@ STRINGS = {
         "mem_delete_btn": "Forget",
         "mem_clear_btn": "Wipe All",
         "mem_error_title": "Memory Error",
+        # Clipboard History Quick-Paste
+        "clip_btn": "📋 Clips",
+        "clip_title": "Smart Clipboard History",
+        "clip_search_label": "Search (keyword or regex):",
+        "clip_regex_label": "Regex",
+        "clip_insert_btn": "Insert into Chat",
+        "clip_pin_btn": "📌 Pin / Unpin",
+        "clip_capture_btn": "Capture Now",
+        "clip_delete_btn": "Delete",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, I got an empty response. Please try again.",
         "error_invalid_response": "Ollama returned an invalid response. Please try again.",
@@ -811,6 +820,15 @@ STRINGS = {
         "mem_delete_btn": "Bhula Dein",
         "mem_clear_btn": "Sab Saaf Karein",
         "mem_error_title": "Memory Error",
+        # Clipboard History Quick-Paste
+        "clip_btn": "📋 Clips",
+        "clip_title": "Smart Clipboard History",
+        "clip_search_label": "Search (keyword ya regex):",
+        "clip_regex_label": "Regex",
+        "clip_insert_btn": "Chat Mein Daalein",
+        "clip_pin_btn": "📌 Pin / Unpin",
+        "clip_capture_btn": "Abhi Capture Karein",
+        "clip_delete_btn": "Delete",
         # Replies shown when something goes wrong
         "error_empty_reply": "Sorry, mujhe empty response mila. Ek baar phir try karo.",
         "error_invalid_response": "Ollama se sahi jawab nahi mila. Ek baar phir try karo.",

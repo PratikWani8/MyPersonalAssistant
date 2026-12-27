@@ -49,6 +49,7 @@ from chat_tree import ChatTree, ensure_chat_tree, sync_chat_tree
 from vision_ingest import load_clipboard_image, load_image_file, resolve_vision_model
 from tool_sandbox import ToolAgentLoop
 from memory_store import MemoryStore
+from clipboard_history import ClipboardHistoryManager
 
 APP_TITLE = "JUGNU | Just an Unusually Genius Neural Utility"
 HISTORY_FILE = "jugnu_history.json"
@@ -402,6 +403,9 @@ class JugnuApp:
         self.tool_loop = None
         self.memory_store = MemoryStore()
         self.memory_win = None
+        self.clipboard_history = ClipboardHistoryManager()
+        self.clip_win = None
+        self._last_clip_seen = None
         self._warming_up = False
         self._offline_retry_timer = None
 
@@ -434,6 +438,7 @@ class JugnuApp:
         self.poll_speech()
         self.poll_stt()
         self.poll_vault()
+        self.poll_clipboard()
         if self.vault.is_vault_enabled() and self.vault.is_locked:
             self.root.after(350, self.open_unlock_vault_dialog)
 
@@ -828,6 +833,10 @@ class JugnuApp:
                                      relief="flat", font=("Segoe UI", 9, "bold"), padx=8, pady=12)
         self.attach_img_btn.pack(side="right", padx=(0, 8))
 
+        self.clip_btn = Button(self.input_row, command=self.open_clipboard_dialog,
+                               relief="flat", font=("Segoe UI", 9, "bold"), padx=8, pady=12)
+        self.clip_btn.pack(side="right", padx=(0, 8))
+
         self.privacy_btn = Button(self.input_row, command=self.toggle_privacy_mode,
                                   relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=12)
         self.privacy_btn.pack(side="right", padx=(0, 8))
@@ -1015,6 +1024,8 @@ class JugnuApp:
         img_fg = c["accent"] if getattr(self, "pending_images", None) else c["muted"]
         self.attach_img_btn.configure(bg=img_bg, fg=img_fg, activebackground=c["border"],
                                       activeforeground=c["text"], cursor="hand2")
+        self.clip_btn.configure(bg=c["sidebar"], fg=c["muted"], activebackground=c["border"],
+                                activeforeground=c["text"], cursor="hand2")
         priv_bg = c["sidebar"] if self.privacy_mode == "off" else c["panel"]
         priv_fg = c["muted"] if self.privacy_mode == "off" else c["accent"]
         self.privacy_btn.configure(bg=priv_bg, fg=priv_fg, activebackground=c["border"],
@@ -1487,6 +1498,7 @@ class JugnuApp:
         self.tools_btn.configure(text=self.t("tools_btn_on" if getattr(self, "tools_enabled", False) else "tools_btn_off"))
         self.attach_doc_btn.configure(text=self.attach_doc_button_text())
         self.attach_img_btn.configure(text=self.t("img_attach_btn"))
+        self.clip_btn.configure(text=self.t("clip_btn"))
         self.privacy_btn.configure(text=self.privacy_button_text())
         self.mic_btn.configure(text=self.mic_button_text())
         self.waveform_hud.set_texts(
@@ -4098,6 +4110,132 @@ class JugnuApp:
         win.do_clear = do_clear
         return win
 
+    def poll_clipboard(self):
+        try:
+            current = self.root.clipboard_get()
+            if isinstance(current, str) and current.strip() and current != self._last_clip_seen:
+                self._last_clip_seen = current
+                self.clipboard_history.add(current, source="system")
+        except Exception:
+            pass
+        try:
+            self.root.after(1500, self.poll_clipboard)
+        except Exception:
+            pass
+
+    def open_clipboard_dialog(self):
+        """Open Smart Clipboard History & Quick-Paste dialog."""
+        if getattr(self, "clip_win", None) and self.clip_win.winfo_exists():
+            self.clip_win.lift()
+            self.clip_win.focus_force()
+            return self.clip_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("clip_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("680x460")
+        win.transient(self.root)
+        self.clip_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(body, text=self.t("clip_search_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        srow = tk.Frame(body, bg=c["bg"])
+        srow.pack(fill="x", pady=(2, 8))
+        search_entry = tk.Entry(srow, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        search_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+        regex_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            srow, text=self.t("clip_regex_label"), variable=regex_var,
+            bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+            activebackground=c["bg"], command=lambda: refresh_list(),
+        ).pack(side="right")
+
+        lb = tk.Listbox(body, bg=c["panel"], fg=c["text"], relief="flat",
+                        font=("Consolas", 9), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, pady=(0, 10))
+
+        item_ids = []
+
+        def refresh_list():
+            lb.delete(0, "end")
+            item_ids.clear()
+            try:
+                items = self.clipboard_history.list_items(
+                    query=search_entry.get().strip() or None,
+                    use_regex=bool(regex_var.get()),
+                )
+            except ValueError:
+                items = []
+            for it in items:
+                pin = "📌 " if it.pinned else ""
+                prev = it.text.replace("\n", " ")[:85]
+                lb.insert("end", f"{pin}{prev}")
+                item_ids.append(it.id)
+
+        search_entry.bind("<KeyRelease>", lambda _e: refresh_list())
+
+        def selected_id():
+            sel = lb.curselection()
+            if sel and sel[0] < len(item_ids):
+                return item_ids[sel[0]]
+            return item_ids[0] if len(item_ids) == 1 else None
+
+        def do_insert():
+            cid = selected_id()
+            item = self.clipboard_history.get_item(cid) if cid else None
+            if not item:
+                return None
+            current = self.input_box.get("1.0", "end-1c")
+            prefix = " " if current and not current.endswith((" ", "\n")) else ""
+            self.input_box.insert(tk.INSERT, prefix + item.text)
+            self.input_box.focus_set()
+            if win.winfo_exists():
+                win.destroy()
+            return item.text
+
+        def do_pin():
+            cid = selected_id()
+            if cid:
+                self.clipboard_history.toggle_pin(cid)
+                refresh_list()
+
+        def do_delete():
+            cid = selected_id()
+            if cid:
+                self.clipboard_history.delete(cid)
+                refresh_list()
+
+        def do_capture():
+            try:
+                txt = self.root.clipboard_get()
+            except Exception:
+                txt = ""
+            if txt and txt.strip():
+                self.clipboard_history.add(txt, source="capture")
+                refresh_list()
+
+        btns = tk.Frame(body, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("clip_insert_btn"), command=do_insert, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_pin_btn"), command=do_pin, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_capture_btn"), command=do_capture, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_delete_btn"), command=do_delete, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="right")
+
+        refresh_list()
+        win.search_entry = search_entry
+        win.regex_var = regex_var
+        win.listbox = lb
+        win.item_ids = item_ids
+        win.refresh_list = refresh_list
+        win.do_insert = do_insert
+        win.do_pin = do_pin
+        win.do_delete = do_delete
+        win.do_capture = do_capture
+        return win
+
     def attach_doc_button_text(self):
         base = self.t("doc_attach_btn")
         doc = getattr(self, "attached_doc", None)
@@ -4205,6 +4343,132 @@ class JugnuApp:
         win.do_clear = do_clear
         return win
 
+    def poll_clipboard(self):
+        try:
+            current = self.root.clipboard_get()
+            if isinstance(current, str) and current.strip() and current != self._last_clip_seen:
+                self._last_clip_seen = current
+                self.clipboard_history.add(current, source="system")
+        except Exception:
+            pass
+        try:
+            self.root.after(1500, self.poll_clipboard)
+        except Exception:
+            pass
+
+    def open_clipboard_dialog(self):
+        """Open Smart Clipboard History & Quick-Paste dialog."""
+        if getattr(self, "clip_win", None) and self.clip_win.winfo_exists():
+            self.clip_win.lift()
+            self.clip_win.focus_force()
+            return self.clip_win
+
+        c = self.colors
+        win = tk.Toplevel(self.root)
+        win.title(self.t("clip_title"))
+        win.configure(bg=c["bg"])
+        win.geometry("680x460")
+        win.transient(self.root)
+        self.clip_win = win
+
+        body = tk.Frame(win, bg=c["bg"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(body, text=self.t("clip_search_label"), bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        srow = tk.Frame(body, bg=c["bg"])
+        srow.pack(fill="x", pady=(2, 8))
+        search_entry = tk.Entry(srow, bg=c["entry"], fg=c["text"], insertbackground=c["text"], relief="flat", font=("Segoe UI", 10))
+        search_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 8))
+        regex_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            srow, text=self.t("clip_regex_label"), variable=regex_var,
+            bg=c["bg"], fg=c["text"], selectcolor=c["panel"],
+            activebackground=c["bg"], command=lambda: refresh_list(),
+        ).pack(side="right")
+
+        lb = tk.Listbox(body, bg=c["panel"], fg=c["text"], relief="flat",
+                        font=("Consolas", 9), selectbackground=c["accent"], selectforeground="white")
+        lb.pack(fill="both", expand=True, pady=(0, 10))
+
+        item_ids = []
+
+        def refresh_list():
+            lb.delete(0, "end")
+            item_ids.clear()
+            try:
+                items = self.clipboard_history.list_items(
+                    query=search_entry.get().strip() or None,
+                    use_regex=bool(regex_var.get()),
+                )
+            except ValueError:
+                items = []
+            for it in items:
+                pin = "📌 " if it.pinned else ""
+                prev = it.text.replace("\n", " ")[:85]
+                lb.insert("end", f"{pin}{prev}")
+                item_ids.append(it.id)
+
+        search_entry.bind("<KeyRelease>", lambda _e: refresh_list())
+
+        def selected_id():
+            sel = lb.curselection()
+            if sel and sel[0] < len(item_ids):
+                return item_ids[sel[0]]
+            return item_ids[0] if len(item_ids) == 1 else None
+
+        def do_insert():
+            cid = selected_id()
+            item = self.clipboard_history.get_item(cid) if cid else None
+            if not item:
+                return None
+            current = self.input_box.get("1.0", "end-1c")
+            prefix = " " if current and not current.endswith((" ", "\n")) else ""
+            self.input_box.insert(tk.INSERT, prefix + item.text)
+            self.input_box.focus_set()
+            if win.winfo_exists():
+                win.destroy()
+            return item.text
+
+        def do_pin():
+            cid = selected_id()
+            if cid:
+                self.clipboard_history.toggle_pin(cid)
+                refresh_list()
+
+        def do_delete():
+            cid = selected_id()
+            if cid:
+                self.clipboard_history.delete(cid)
+                refresh_list()
+
+        def do_capture():
+            try:
+                txt = self.root.clipboard_get()
+            except Exception:
+                txt = ""
+            if txt and txt.strip():
+                self.clipboard_history.add(txt, source="capture")
+                refresh_list()
+
+        btns = tk.Frame(body, bg=c["bg"])
+        btns.pack(fill="x")
+        Button(btns, text=self.t("clip_insert_btn"), command=do_insert, bg=c["accent"], fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=12, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_pin_btn"), command=do_pin, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_capture_btn"), command=do_capture, bg=c["sidebar"], fg=c["text"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="left", padx=(0, 6))
+        Button(btns, text=self.t("clip_delete_btn"), command=do_delete, bg=c["sidebar"], fg=c["danger"], relief="flat", font=("Segoe UI", 9), padx=10, pady=6).pack(side="right")
+
+        refresh_list()
+        win.search_entry = search_entry
+        win.regex_var = regex_var
+        win.listbox = lb
+        win.item_ids = item_ids
+        win.refresh_list = refresh_list
+        win.do_insert = do_insert
+        win.do_pin = do_pin
+        win.do_delete = do_delete
+        win.do_capture = do_capture
+        return win
+
     def clear_chat(self):
         chat = self.current_chat()
         if not chat or not chat.get("messages"):
@@ -4280,6 +4544,9 @@ class JugnuApp:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
             self.root.update()
+            if getattr(self, "clipboard_history", None):
+                self._last_clip_seen = text
+                self.clipboard_history.add(text, source="copy")
             success_fg = "#10B981" if self.dark_mode else "#059669"
             button.configure(text="✓ Copied!", fg=success_fg)
             def revert():
@@ -4358,6 +4625,9 @@ class JugnuApp:
             self.root.clipboard_clear()
             self.root.clipboard_append(code)
             self.root.update()
+            if getattr(self, "clipboard_history", None):
+                self._last_clip_seen = code
+                self.clipboard_history.add(code, source="code_copy")
             button.configure(text=self.t("code_copied_btn"),
                              fg="#10B981" if self.dark_mode else "#059669")
 

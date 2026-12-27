@@ -26,6 +26,7 @@ from vision_ingest import load_image_file, resolve_vision_model
 from tool_sandbox import ToolAgentLoop
 from memory_store import MemoryStore
 from knowledge_graph import KnowledgeGraph, VALID_RELATIONS
+from clipboard_history import ClipboardHistoryManager
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -154,8 +155,9 @@ def show_help():
     print("20. /memories [query]   - List or toggle (/memories on|off) long-term memories")
     print("21. /forget <id>        - Remove a memory entry")
     print("22. /graph [...]        - Manage local concept graph (/graph add|link|neighbors|path|search)")
-    print("23. help                - Show available commands")
-    print("24. bye                 - Exit the assistant")
+    print("23. /clip [...]         - Manage local clipboard history (/clip add|search|pin|clear|<id>)")
+    print("24. help                - Show available commands")
+    print("25. bye                 - Exit the assistant")
     print("\nYou can also ask any general question.")
 
 
@@ -256,7 +258,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   chat_tree: ChatTree = None,
                   workspace_root: str = None,
                   memory_store: MemoryStore = None,
-                  knowledge_graph: KnowledgeGraph = None):
+                  knowledge_graph: KnowledgeGraph = None,
+                  clipboard_manager: ClipboardHistoryManager = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
@@ -267,6 +270,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     tree = chat_tree or ChatTree()
     mem_store = memory_store or MemoryStore()
     kg = knowledge_graph or KnowledgeGraph()
+    clip_mgr = clipboard_manager or ClipboardHistoryManager()
     kb_enabled = True
     tools_enabled = False
     last_answer = ""
@@ -446,6 +450,47 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                     print(f"\n[Graph] Node '{target}' not found.")
             else:
                 print("\n[Graph] Usage: /graph [add <label>|link <src> <rel> <dst>|extract <text>|neighbors <node>|path <src> -> <dst>|search <q>|del <node>]")
+
+        # Smart Clipboard History
+        elif command == "/clip" or command.startswith("/clip "):
+            arg = user_input[5:].strip()
+            if not arg:
+                items = clip_mgr.list_items()
+                if not items:
+                    print("\n[Clipboard] History is empty.")
+                else:
+                    print("\nClipboard History:")
+                    for it in items:
+                        pin = "[PIN] " if it.pinned else ""
+                        prev = it.text.replace("\n", " ")[:70]
+                        print(f"  - [{it.id}] {pin}{prev}")
+            elif arg.lower().startswith("add "):
+                added = clip_mgr.add(arg[4:].strip(), source="cli")
+                if added:
+                    print(f"\n[Clipboard] Saved [{added.id}]")
+            elif arg.lower().startswith("search "):
+                matches = clip_mgr.list_items(query=arg[7:].strip())
+                if not matches:
+                    print("\n[Clipboard] No matching items.")
+                else:
+                    for it in matches:
+                        pin = "[PIN] " if it.pinned else ""
+                        print(f"  - [{it.id}] {pin}{it.text.replace(chr(10), ' ')[:70]}")
+            elif arg.lower().startswith("pin "):
+                try:
+                    toggled = clip_mgr.toggle_pin(arg[4:].strip())
+                    print(f"\n[Clipboard] {'Pinned' if toggled.pinned else 'Unpinned'} [{toggled.id}]")
+                except KeyError as exc:
+                    print(f"\n[Clipboard] Error: {exc}")
+            elif arg.lower() == "clear":
+                removed = clip_mgr.clear(keep_pinned=True)
+                print(f"\n[Clipboard] Cleared {removed} unpinned item(s).")
+            else:
+                found = clip_mgr.get_item(arg)
+                if found:
+                    print(f"\n[Clipboard] {found.text}")
+                else:
+                    print("\n[Clipboard] Usage: /clip [add <text>|search <q>|pin <id>|clear|<id>]")
 
         # Tool Sandbox Toggle
         elif command == "/tools" or command.startswith("/tools "):
