@@ -281,6 +281,8 @@ def show_help():
     print("23. /clip [...]         - Manage local clipboard history (/clip add|search|pin|clear|<id>)")
     print("24. help                - Show available commands")
     print("25. bye                 - Exit the assistant")
+    print("23. help                - Show available commands")
+    print("24. bye                 - Exit the assistant")
     print("22. help                - Show available commands")
     print("23. bye                 - Exit the assistant")
     print("19. help                - Show available commands")
@@ -414,6 +416,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   memory_store: MemoryStore = None,
                   knowledge_graph: KnowledgeGraph = None,
                   clipboard_manager: ClipboardHistoryManager = None):
+                  knowledge_graph: KnowledgeGraph = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
