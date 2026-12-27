@@ -23,6 +23,7 @@ workspaces.json
 macros.json
 rag_index.json
 memories.json
+knowledge_graph.json
 backups/
 
 # Environment variables / secrets
