@@ -144,6 +144,7 @@ import jugnu_core as core
 from history_import import preview_import, commit_import
 from analytics import InferenceMetrics
 from automation_dialog import AutomationDialog
+from time_capsule import TimeCapsuleStore
 from conversation_tree import ConversationTree
 from command_palette import Command, CommandPaletteDialog, CommandRegistry, ShortcutsHelpDialog
 from context_ingest import (
@@ -2064,6 +2065,12 @@ class JugnuWindow(QMainWindow):
         head.addWidget(self.memory_btn)
         QShortcut(QKeySequence("Ctrl+M"), self, self.open_memory_dialog)
 
+        self.capsule_btn = QPushButton("🕰  Capsule", objectName="capsuleBtn")
+        self.capsule_btn.setCursor(Qt.PointingHandCursor)
+        self.capsule_btn.clicked.connect(self.open_time_capsule_dialog)
+        head.addWidget(self.capsule_btn)
+        QShortcut(QKeySequence("Ctrl+Shift+T"), self, self.open_time_capsule_dialog)
+
         self.ext_btn = QPushButton("⚡ Extensions", objectName="extBtn")
         self.ext_btn.setCursor(Qt.PointingHandCursor)
         self.ext_btn.clicked.connect(self.open_extensions_dialog)
@@ -2860,6 +2867,28 @@ class JugnuWindow(QMainWindow):
         self.memory_dialog.show()
         self.memory_dialog.raise_()
         self.memory_dialog.activateWindow()
+
+    def _get_time_capsule_store(self) -> TimeCapsuleStore:
+        if getattr(self, "time_capsule_store", None) is None:
+            vault = getattr(self, "vault", None)
+            pw_provider = (lambda: vault.current_passphrase if vault and vault.is_vault_enabled() and not vault.is_locked else None) if vault else None
+            self.time_capsule_store = TimeCapsuleStore(vault_passphrase_provider=pw_provider)
+        return self.time_capsule_store
+
+    def open_time_capsule_dialog(self):
+        from time_capsule_dialog import TimeCapsuleDialog
+        store = self._get_time_capsule_store()
+        if getattr(self, "time_capsule_dialog", None) is None:
+            self.time_capsule_dialog = TimeCapsuleDialog(
+                self,
+                store,
+                chats_provider=lambda: getattr(self, "chats", []),
+            )
+        else:
+            self.time_capsule_dialog.refresh()
+        self.time_capsule_dialog.show()
+        self.time_capsule_dialog.raise_()
+        self.time_capsule_dialog.activateWindow()
 
     def open_extensions_dialog(self):
         if getattr(self, "extensions_dialog", None) is None:
