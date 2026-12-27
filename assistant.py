@@ -30,6 +30,7 @@ from chat_tree import ChatTree
 from vision_ingest import load_image_file, resolve_vision_model
 from tool_sandbox import ToolAgentLoop
 from memory_store import MemoryStore
+from knowledge_graph import KnowledgeGraph, VALID_RELATIONS
 
 # calculate() and is_time_question() now live in core.py; they stay importable from here.
 __all__ = ["calculate", "is_time_question", "ask_ai", "run_assistant", "list_prompts", "use_prompt_template"]
@@ -275,6 +276,9 @@ def show_help():
     print("19. /remember <fact>    - Save a fact to long-term user memory")
     print("20. /memories [query]   - List or toggle (/memories on|off) long-term memories")
     print("21. /forget <id>        - Remove a memory entry")
+    print("22. /graph [...]        - Manage local concept graph (/graph add|link|neighbors|path|search)")
+    print("23. help                - Show available commands")
+    print("24. bye                 - Exit the assistant")
     print("22. help                - Show available commands")
     print("23. bye                 - Exit the assistant")
     print("19. help                - Show available commands")
@@ -405,7 +409,8 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
                   rag_engine: RAGEngine = None,
                   chat_tree: ChatTree = None,
                   workspace_root: str = None,
-                  memory_store: MemoryStore = None):
+                  memory_store: MemoryStore = None,
+                  knowledge_graph: KnowledgeGraph = None):
     greet()
     manager = prompt_manager or PromptLibraryManager()
     guard = pii_guard or PIIGuard()
@@ -415,6 +420,7 @@ def run_assistant(prompt_manager: PromptLibraryManager = None, pii_guard: PIIGua
     kb = rag_engine or RAGEngine()
     tree = chat_tree or ChatTree()
     mem_store = memory_store or MemoryStore()
+    kg = knowledge_graph or KnowledgeGraph()
     kb_enabled = True
     tools_enabled = False
     last_answer = ""
@@ -577,6 +583,74 @@ def run_assistant(model=None, persona_name="default", initial_files=None):
                 print(f"\n[Memory] Forgot '{target}'.")
             else:
                 print(f"\n[Memory] Memory '{target}' not found.")
+
+        # Concept Knowledge Graph
+        elif command == "/graph" or command.startswith("/graph "):
+            arg = user_input[6:].strip()
+            if not arg:
+                st = kg.stats()
+                print(f"\n[Graph] nodes={st['nodes']}, edges={st['edges']}")
+                for node in kg.search_nodes():
+                    note = f" — {node.notes}" if node.notes else ""
+                    print(f"  - {node.label} [{node.kind}]{note}")
+            elif arg.lower().startswith("add "):
+                body = arg[4:].strip()
+                label, _, notes = body.partition("|")
+                try:
+                    n = kg.add_node(label.strip(), notes=notes.strip())
+                    print(f"\n[Graph] Added node '{n.label}' ({n.id})")
+                except ValueError as exc:
+                    print(f"\n[Graph] Error: {exc}")
+            elif arg.lower().startswith("link "):
+                parts = arg[5:].strip().split()
+                if len(parts) == 3:
+                    try:
+                        edge = kg.add_edge(parts[0], parts[2], relation=parts[1])
+                        print(f"\n[Graph] Linked {edge.source} -[{edge.relation}]-> {edge.target}")
+                    except Exception as exc:
+                        print(f"\n[Graph] Error: {exc}")
+                else:
+                    print(f"\n[Graph] Usage: /graph link <source> <{'|'.join(VALID_RELATIONS)}> <target>")
+            elif arg.lower().startswith("extract "):
+                edges = kg.extract_from_text(arg[8:].strip())
+                print(f"\n[Graph] Extracted {len(edges)} relationship(s).")
+            elif arg.lower().startswith("neighbors "):
+                node_q = arg[10:].strip()
+                nbrs = kg.get_neighbors(node_q)
+                if not nbrs:
+                    print(f"\n[Graph] No neighbors found for '{node_q}'.")
+                else:
+                    print(f"\nNeighbors of '{node_q}':")
+                    for item in nbrs:
+                        arrow = "->" if item["direction"] == "out" else "<-"
+                        print(f"  {arrow} [{item['relation']}] {item['node'].label}")
+            elif arg.lower().startswith("path "):
+                raw_p = arg[5:].strip()
+                if "->" in raw_p:
+                    src, dst = [x.strip() for x in raw_p.split("->", 1)]
+                else:
+                    parts = raw_p.split()
+                    src, dst = (parts[0], parts[1]) if len(parts) == 2 else ("", "")
+                hops = kg.find_path(src, dst) if (src and dst) else []
+                if not hops:
+                    print("\n[Graph] No path found.")
+                else:
+                    print("\n[Graph] Path: " + " ; ".join(f"{h['source']} -[{h['relation']}]-> {h['target']}" for h in hops))
+            elif arg.lower().startswith("search "):
+                matches = kg.search_nodes(arg[7:].strip())
+                if not matches:
+                    print("\n[Graph] No matching nodes.")
+                else:
+                    for n in matches:
+                        print(f"  - {n.label} [{n.kind}] ({n.id})")
+            elif arg.lower().startswith("del "):
+                target = arg[4:].strip()
+                if kg.delete_node(target):
+                    print(f"\n[Graph] Deleted node '{target}'.")
+                else:
+                    print(f"\n[Graph] Node '{target}' not found.")
+            else:
+                print("\n[Graph] Usage: /graph [add <label>|link <src> <rel> <dst>|extract <text>|neighbors <node>|path <src> -> <dst>|search <q>|del <node>]")
 
         # Tool Sandbox Toggle
         elif command == "/tools" or command.startswith("/tools "):
