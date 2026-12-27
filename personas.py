@@ -28,6 +28,15 @@ VALID_CATEGORIES = ["General", "Coding", "Writing", "Analysis", "Education", "Cu
 @dataclass
 class Persona:
     """Represents an AI behavioral persona with custom instructions and model options."""
+
+    @property
+    def icon(self) -> str:
+        return self.avatar
+
+    @property
+    def display_label(self) -> str:
+        return f"{self.avatar}  {self.name}"
+
     id: str
     name: str
     avatar: str = "🤖"
@@ -219,6 +228,44 @@ class PersonaManager:
         self._builtins: Dict[str, Persona] = {p.id: p for p in BUILTIN_PERSONAS}
         self._custom: Dict[str, Persona] = {}
         self.load_from_file()
+
+    def get(self, persona_id: str) -> Persona:
+        """Alias for get_persona for backward compatibility."""
+        return self.get_persona(persona_id)
+
+    def custom(self) -> List[Persona]:
+        """Return list of custom user-created personas."""
+        return [p for p in self.list_personas() if not p.is_builtin]
+
+    def add_custom(self, name: str, description: str, system_prompt: str,
+                   temperature: float = 0.6, icon: str = "🤖", **kwargs) -> Persona:
+        p = Persona(
+            id=str(uuid.uuid4())[:8],
+            name=name,
+            avatar=icon,
+            description=description,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            is_builtin=False,
+            **kwargs
+        )
+        self.save_persona(p)
+        return p
+
+    def update_custom(self, persona_id: str, **kwargs) -> Optional[Persona]:
+        p = self.get_persona(persona_id)
+        if not p or p.is_builtin:
+            return None
+        for k, v in kwargs.items():
+            if k == "icon":
+                p.avatar = v
+            elif hasattr(p, k):
+                setattr(p, k, v)
+        self.save_persona(p)
+        return p
+
+    def delete_custom(self, persona_id: str) -> bool:
+        return self.delete_persona(persona_id)
 
     def get_persona(self, persona_id: Optional[str]) -> Persona:
         """Retrieve a persona by ID, falling back to the default preset if not found."""
@@ -463,3 +510,26 @@ class PersonaManager:
         with open(file_path, "r", encoding="utf-8") as f:
             content = f.read()
         return self.import_personas(content)
+
+
+# ---------------------------------------------------------------------------
+# Backward Compatibility Helpers
+# ---------------------------------------------------------------------------
+DEFAULT_PERSONAS_FILE = PERSONAS_FILE
+DEFAULT_TEMPERATURE = 0.6
+TEMPERATURE_MIN = 0.0
+TEMPERATURE_MAX = 1.5
+
+_DEFAULT_MANAGER: Optional[PersonaManager] = None
+
+def get_default_manager() -> PersonaManager:
+    global _DEFAULT_MANAGER
+    if _DEFAULT_MANAGER is None:
+        _DEFAULT_MANAGER = PersonaManager()
+    return _DEFAULT_MANAGER
+
+def get_persona(persona_id: str) -> Persona:
+    return get_default_manager().get_persona(persona_id)
+
+def list_personas() -> List[Persona]:
+    return get_default_manager().list_personas()
